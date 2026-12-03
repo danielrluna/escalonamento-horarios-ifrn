@@ -1,5 +1,6 @@
 """Captura assistida das tabelas do SADHI. Execute com Python 3 e Playwright."""
 import json
+import re
 import sqlite3
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -95,6 +96,11 @@ def inspecionar_navegacao(contexto):
                 for i, item in enumerate(detalhes, 1):
                     tipo = item["role"] or item["tag"]
                     print(f"    {i}. {tipo}: {item['opcoes']} opções no HTML.")
+                for papel in ("link", "button"):
+                    vinculos = frame.get_by_role(
+                        papel, name=re.compile(r"^Ver vínculos$", re.IGNORECASE)
+                    ).filter(visible=True).count()
+                    print(f"    'Ver vínculos' ({papel}): {vinculos}")
                 for rotulo, seletor in (
                     ("campos de busca", 'input[type="search"]:visible,[role="searchbox"]:visible'),
                     ("links", "a[href]:visible"),
@@ -115,7 +121,7 @@ def vinculos_visiveis(contexto):
             origem = urlsplit(frame.url)
             if (origem.scheme, origem.netloc) != ("https", "lausana.ifrn.edu.br"):
                 continue
-            links = frame.get_by_role("link", name="Ver Vínculos", exact=True)
+            links = frame.get_by_role("link", name=re.compile(r"^Ver vínculos$", re.IGNORECASE))
             for link in links.filter(visible=True).all():
                 item = link.evaluate("""a => {
                     const linha = a.closest('tr,[role="row"]');
@@ -158,7 +164,7 @@ def relatorio_disciplina(pagina, url, periodo):
 def capturar_lote(contexto, banco):
     links = list(vinculos_visiveis(contexto))
     if not links or any(not link["celulas"] for link in links):
-        print("O lote precisa de um link direto 'Ver Vínculos' em cada linha da lista.")
+        print("O lote precisa de um link direto 'Ver vínculos' em cada linha da lista.")
         print("Se há um botão único ou os links aparecem após selecionar o docente, descreva esse fluxo.")
         return
     print("Colunas da primeira linha da lista:")
