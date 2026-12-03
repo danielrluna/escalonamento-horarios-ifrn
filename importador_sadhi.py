@@ -3,9 +3,10 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error, sync_playwright
+from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
 
 SITE = "https://lausana.ifrn.edu.br/sadhi/"
 BANCO = Path("capturas_sadhi.sqlite").resolve()
@@ -136,29 +137,52 @@ def vinculos_visiveis(contexto):
 
 
 def relatorio_disciplina(pagina, url, periodo):
-    resposta = pagina.goto(url, wait_until="domcontentloaded", timeout=15000)
+    try:
+        resposta = pagina.goto(url, wait_until="domcontentloaded", timeout=25000)
+    except PlaywrightTimeout as erro:
+        raise ValueError("A navegação não terminou em 25 segundos.") from erro
     origem = urlsplit(pagina.url)
-    if resposta is None or not resposta.ok or (
-        origem.scheme, origem.netloc
-    ) != ("https", "lausana.ifrn.edu.br"):
-        raise ValueError("O relatório não abriu no SADHI.")
-    candidatas = pagina.locator(GRADES).filter(
-        has_text="CH no Módulo"
+    sadhi = ("https", "lausana.ifrn.edu.br")
+    if (origem.scheme, origem.netloc) != sadhi:
+        raise ValueError("A página redirecionou para fora do SADHI. Verifique o login.")
+    if resposta is None or not resposta.ok:
+        status = f"HTTP {resposta.status}" if resposta else "sem resposta"
+        raise ValueError(f"O relatório não abriu ({status}).")
+
+    cabecalho = ["disciplina", "ch no módulo", "agrupamento", "módulo", "total"]
+    limite = monotonic() + 12
+    quadros = grades = 0
+    while monotonic() < limite:
+        quadros = grades = 0
+        relatorios = []
+        for frame in pagina.frames:
+            endereco = urlsplit(frame.url)
+            if (endereco.scheme, endereco.netloc) != sadhi:
+                continue
+            if frame.locator('input[type="password"]:visible').count():
+                raise ValueError("O SADHI mostrou um formulário de login.")
+            quadros += 1
+            visiveis = frame.locator(GRADES)
+            grades += visiveis.count()
+            for candidata in visiveis.filter(has_text="CH no Módulo").all():
+                dados = candidata.evaluate(LER, timeout=2000)
+                if dados and [" ".join(c["texto"].casefold().split()) for c in dados[0]] == cabecalho:
+                    relatorios.append(dados)
+        if len(relatorios) > 1:
+            raise ValueError("Há mais de uma tabela de disciplinas na página.")
+        if relatorios:
+            dados = relatorios[0]
+            modulos = {linha[3]["texto"] for linha in dados[1:] if len(linha) in (4, 5)}
+            if modulos == {periodo}:
+                return dados
+            if modulos:
+                raise ValueError("As ofertas pertencem a outro período ou a vários módulos.")
+        pagina.wait_for_timeout(300)
+    if relatorios:
+        raise ValueError("Tabela de disciplinas encontrada sem ofertas.")
+    raise ValueError(
+        f"Sem tabela de disciplinas reconhecida ({quadros} quadros SADHI, {grades} grades visíveis)."
     )
-    candidatas.first.wait_for(state="visible", timeout=8000)
-    cabecalho = ["Disciplina", "CH no Módulo", "Agrupamento", "Módulo", "Total"]
-    relatorios = []
-    for candidata in candidatas.all():
-        dados = candidata.evaluate(LER, timeout=3000)
-        if dados and [c["texto"] for c in dados[0]] == cabecalho:
-            relatorios.append(dados)
-    if len(relatorios) != 1:
-        raise ValueError("A página não tem uma única tabela de disciplinas reconhecível.")
-    dados = relatorios[0]
-    modulos = {linha[3]["texto"] for linha in dados[1:] if len(linha) in (4, 5)}
-    if modulos != {periodo}:
-        raise ValueError("As ofertas estão ausentes ou pertencem a outro período.")
-    return dados
 
 
 def capturar_lote(contexto, banco):
@@ -209,7 +233,7 @@ def capturar_lote(contexto, banco):
             try:
                 dados = relatorio_disciplina(pagina, url, periodo)
             except (Error, ValueError) as erro:
-                motivo = str(erro) if isinstance(erro, ValueError) else "relatório não carregou a tempo"
+                motivo = str(erro) if isinstance(erro, ValueError) else "o navegador não concluiu a leitura do relatório"
                 pendentes.append((docente, motivo))
                 continue
             print(f"  {docente}: {len(dados)} linhas reconhecidas.")
