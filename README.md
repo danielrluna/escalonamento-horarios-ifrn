@@ -18,6 +18,12 @@ python importador_sadhi.py
 
 Faça login na janela aberta pelo importador, navegue até a tabela desejada e volte ao terminal para revisar a captura. O importador grava as tabelas em `capturas_sadhi.sqlite` no diretório de execução. A captura usa a sessão local do navegador com interface gráfica.
 
+## Captura em lote
+
+Na janela do importador, abra a lista de docentes do período desejado. Digite `b` no terminal para buscar links diretos com o rótulo **Ver vínculos** nas linhas visíveis. Indique a coluna com o nome e revise a lista antes de iniciar. Após a leitura, o importador pede confirmação para salvar as capturas novas.
+
+A captura em lote usa os links da lista aberta e não percorre outras páginas. O comando `i` informa se o SADHI apresenta **Ver vínculos** como link ou botão. Fluxos com um botão de seleção ainda podem ser capturados pelo comando manual.
+
 ## Exportação das disciplinas
 
 Com o banco de capturas na pasta do projeto, execute.
