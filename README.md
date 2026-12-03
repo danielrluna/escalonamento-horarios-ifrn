@@ -24,6 +24,8 @@ Na janela do importador, abra a lista de docentes do período desejado. Digite `
 
 A captura em lote usa os links da lista aberta e não percorre outras páginas. O comando `i` informa se o SADHI apresenta **Ver vínculos** como link ou botão. Fluxos com um botão de seleção ainda podem ser capturados pelo comando manual.
 
+O resumo indica quem está sem aulas no período. Isso inclui registros com `0 h/a` na lista e aqueles cuja carga não aparece e cuja página de vínculos abre sem tabela. Falhas de navegação, de autenticação ou de leitura com carga informada aparecem como pendências.
+
 ## Exportação das disciplinas
 
 Com o banco de capturas na pasta do projeto, execute.
