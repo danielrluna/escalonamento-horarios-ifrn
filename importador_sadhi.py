@@ -209,11 +209,13 @@ def capturar_lote(contexto, banco):
         if docente in docentes or link["url"] in destinos:
             print("Há nomes ou destinos repetidos na lista. Lote cancelado.")
             return
-        docentes[docente] = link["url"]
+        cargas = [c for c in celulas if re.fullmatch(r"\d+(?:[.,]\d+)?\s*h/a", c, re.IGNORECASE)]
+        carga = cargas[0] if len(cargas) == 1 else None
+        docentes[docente] = (link["url"], carga)
         destinos.add(link["url"])
     print(f"{len(docentes)} docentes com link direto na lista aberta:")
-    for docente in docentes:
-        print(f"  {docente}")
+    for docente, (_, carga) in docentes.items():
+        print(f"  {docente}: {carga or 'carga não identificada na lista'}")
     periodo = input("Período das ofertas (Enter cancela): ").strip()
     if not periodo or input("Capturar os relatórios listados? [s/N] ").strip().lower() != "s":
         return
@@ -221,8 +223,9 @@ def capturar_lote(contexto, banco):
     novas = []
     existentes = 0
     pendentes = []
+    sem_carga = []
     try:
-        for docente, url in docentes.items():
+        for docente, (url, carga) in docentes.items():
             chave = (docente, periodo, "disciplinas", "")
             if banco.execute(
                 "SELECT 1 FROM capturas WHERE docente=? AND periodo=? AND tipo=? AND secao=?",
@@ -230,20 +233,28 @@ def capturar_lote(contexto, banco):
             ).fetchone():
                 existentes += 1
                 continue
+            if carga and re.fullmatch(r"0+(?:[.,]0+)?\s*h/a", carga, re.IGNORECASE):
+                sem_carga.append(docente)
+                continue
             try:
                 dados = relatorio_disciplina(pagina, url, periodo)
             except (Error, ValueError) as erro:
                 motivo = str(erro) if isinstance(erro, ValueError) else "o navegador não concluiu a leitura do relatório"
-                pendentes.append((docente, motivo))
+                pendentes.append((docente, carga, motivo))
                 continue
             print(f"  {docente}: {len(dados)} linhas reconhecidas.")
             novas.append((*chave, json.dumps(dados, ensure_ascii=False)))
     finally:
         pagina.close()
 
-    print(f"{len(novas)} capturas novas, {existentes} já existentes, {len(pendentes)} pendências.")
-    for docente, motivo in pendentes:
-        print(f"  {docente}: {motivo}")
+    print(
+        f"{len(novas)} capturas novas, {existentes} já existentes, "
+        f"{len(sem_carga)} com carga zero, {len(pendentes)} pendências."
+    )
+    for docente in sem_carga:
+        print(f"  {docente}: 0 h/a na lista do SADHI.")
+    for docente, carga, motivo in pendentes:
+        print(f"  {docente} ({carga or 'carga desconhecida'}): {motivo}")
     if novas and input("Salvar as capturas novas? [s/N] ").strip().lower() == "s":
         with banco:
             banco.executemany("INSERT OR IGNORE INTO capturas VALUES (?,?,?,?,?)", novas)
