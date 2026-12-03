@@ -28,6 +28,16 @@ python3 normalizar_disciplinas.py
 
 O script lê `capturas_sadhi.sqlite` e cria `disciplinas_sadhi.csv` com uma linha por oferta. Para usar outros caminhos, informe `--banco` e `--saida`. O CSV usa ponto e vírgula como separador e preserva o texto de agrupamento do SADHI.
 
+## Exportação dos blocos de aulas
+
+```bash
+python3 normalizar_disciplinas.py --blocos
+```
+
+O comando cria `blocos_sadhi.csv`. Cada linha representa um bloco de aulas consecutivas de uma oferta e mantém os dados de origem. A coluna `aulas_consecutivas` indica a duração do bloco. Para somar as aulas geradas, use essa coluna, pois `ch_no_modulo` repete a carga da oferta em cada bloco.
+
+A exportação reconhece os agrupamentos de duas e quatro aulas observados no SADHI. Se a carga positiva for incompatível com a duração ou o agrupamento não tiver regra cadastrada, o comando identifica a oferta e interrompe a exportação. O identificador da oferta vale dentro do CSV gerado.
+
 ## Desenvolvimento com Codex
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
