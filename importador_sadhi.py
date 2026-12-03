@@ -136,7 +136,7 @@ def vinculos_visiveis(contexto):
                         yield item
 
 
-def relatorio_disciplina(pagina, url, periodo):
+def relatorio_disciplina(pagina, url, periodo, carga):
     try:
         resposta = pagina.goto(url, wait_until="domcontentloaded", timeout=25000)
     except PlaywrightTimeout as erro:
@@ -152,6 +152,7 @@ def relatorio_disciplina(pagina, url, periodo):
     cabecalho = ["disciplina", "ch no módulo", "agrupamento", "módulo", "total"]
     limite = monotonic() + 12
     quadros = grades = 0
+    relatorios = []
     while monotonic() < limite:
         quadros = grades = 0
         relatorios = []
@@ -178,6 +179,8 @@ def relatorio_disciplina(pagina, url, periodo):
             if modulos:
                 raise ValueError("As ofertas pertencem a outro período ou a vários módulos.")
         pagina.wait_for_timeout(300)
+    if carga is None and quadros > 0 and grades == 0:
+        return None
     if relatorios:
         raise ValueError("Tabela de disciplinas encontrada sem ofertas.")
     raise ValueError(
@@ -234,13 +237,16 @@ def capturar_lote(contexto, banco):
                 existentes += 1
                 continue
             if carga and re.fullmatch(r"0+(?:[.,]0+)?\s*h/a", carga, re.IGNORECASE):
-                sem_carga.append(docente)
+                sem_carga.append((docente, "0 h/a na lista do SADHI"))
                 continue
             try:
-                dados = relatorio_disciplina(pagina, url, periodo)
+                dados = relatorio_disciplina(pagina, url, periodo, carga)
             except (Error, ValueError) as erro:
                 motivo = str(erro) if isinstance(erro, ValueError) else "o navegador não concluiu a leitura do relatório"
                 pendentes.append((docente, carga, motivo))
+                continue
+            if dados is None:
+                sem_carga.append((docente, "sem carga informada e sem tabela de vínculos"))
                 continue
             print(f"  {docente}: {len(dados)} linhas reconhecidas.")
             novas.append((*chave, json.dumps(dados, ensure_ascii=False)))
@@ -249,10 +255,10 @@ def capturar_lote(contexto, banco):
 
     print(
         f"{len(novas)} capturas novas, {existentes} já existentes, "
-        f"{len(sem_carga)} com carga zero, {len(pendentes)} pendências."
+        f"{len(sem_carga)} sem aulas no período, {len(pendentes)} pendências."
     )
-    for docente in sem_carga:
-        print(f"  {docente}: 0 h/a na lista do SADHI.")
+    for docente, motivo in sem_carga:
+        print(f"  {docente}: {motivo}.")
     for docente, carga, motivo in pendentes:
         print(f"  {docente} ({carga or 'carga desconhecida'}): {motivo}")
     if novas and input("Salvar as capturas novas? [s/N] ").strip().lower() == "s":
