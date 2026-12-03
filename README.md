@@ -36,6 +36,8 @@ python3 normalizar_disciplinas.py
 
 O script lê `capturas_sadhi.sqlite` e cria `disciplinas_sadhi.csv` com uma linha por oferta. Para usar outros caminhos, informe `--banco` e `--saida`. O CSV usa ponto e vírgula como separador e preserva o texto de agrupamento do SADHI.
 
+Use `--modulo 2027.1` para exportar só esse módulo e `--secao-vazia` para usar só as capturas com seção vazia, como as do lote. O filtro ajuda quando uma captura manual com seção preenchida repete as ofertas do lote. O comando informa a carga total em h/a e lê o banco sem alterá-lo.
+
 ## Exportação dos blocos de aulas
 
 ```bash
