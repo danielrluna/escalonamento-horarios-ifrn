@@ -85,6 +85,11 @@ def main():
         "--blocos", action="store_true",
         help="Exporta uma linha por bloco de aulas consecutivas.",
     )
+    parser.add_argument("--modulo", help="Exporta apenas ofertas desse módulo, por exemplo 2027.1.")
+    parser.add_argument(
+        "--secao-vazia", action="store_true",
+        help="Usa apenas capturas salvas com seção vazia, como as do lote.",
+    )
     args = parser.parse_args()
     nome_padrao = "blocos_sadhi.csv" if args.blocos else "disciplinas_sadhi.csv"
     saida = args.saida if args.saida is not None else Path(nome_padrao)
@@ -98,12 +103,18 @@ def main():
                 ("disciplinas",),
             )
             for docente, periodo, secao, dados in registros:
+                if args.secao_vazia and secao.strip():
+                    continue
                 try:
-                    linhas.extend(ofertas(docente, periodo, secao, dados))
+                    linhas.extend(
+                        oferta for oferta in ofertas(docente, periodo, secao, dados)
+                        if args.modulo is None or oferta[-1] == args.modulo
+                    )
                 except (ValueError, TypeError, KeyError) as erro:
                     parser.error(f"{docente}, {periodo}, seção {secao!r}: {erro}")
         if not linhas:
             parser.error("Nenhuma oferta de disciplina encontrada no banco.")
+        total_ch = sum(oferta[6] for oferta in linhas)
         colunas = COLUNAS
         unidade = "ofertas exportadas"
         if args.blocos:
@@ -124,7 +135,7 @@ def main():
         parser.error(f"{saida} já existe. Escolha outro arquivo com --saida.")
     except (OSError, sqlite3.Error, ValueError) as erro:
         parser.error(str(erro))
-    print(f"{len(linhas)} {unidade} para {saida}.")
+    print(f"{len(linhas)} {unidade} para {saida}. Carga total: {total_ch} h/a.")
 
 
 if __name__ == "__main__":
