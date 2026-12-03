@@ -108,6 +108,118 @@ def inspecionar_navegacao(contexto):
         print("  Abra a lista de docentes em uma aba do SADHI após o login.")
 
 
+def vinculos_visiveis(contexto):
+    """Lê links explícitos de relatórios na lista que o operador abriu."""
+    for pagina in contexto.pages:
+        for frame in pagina.frames:
+            origem = urlsplit(frame.url)
+            if (origem.scheme, origem.netloc) != ("https", "lausana.ifrn.edu.br"):
+                continue
+            links = frame.get_by_role("link", name="Ver Vínculos", exact=True)
+            for link in links.filter(visible=True).all():
+                item = link.evaluate("""a => {
+                    const linha = a.closest('tr,[role="row"]');
+                    const campos = 'td,th,[role="cell"],[role="gridcell"],[role="rowheader"]';
+                    const celulas = linha ? Array.from(linha.cells || linha.querySelectorAll(campos)) : [];
+                    return {url: a.href, celulas: celulas.map(c => c.innerText.trim())};
+                }""", timeout=3000)
+                destino = urlsplit(item["url"])
+                if (destino.scheme, destino.netloc) == (origem.scheme, origem.netloc):
+                    if destino._replace(fragment="") != origem._replace(fragment=""):
+                        yield item
+
+
+def relatorio_disciplina(pagina, url, periodo):
+    resposta = pagina.goto(url, wait_until="domcontentloaded", timeout=15000)
+    origem = urlsplit(pagina.url)
+    if resposta is None or not resposta.ok or (
+        origem.scheme, origem.netloc
+    ) != ("https", "lausana.ifrn.edu.br"):
+        raise ValueError("O relatório não abriu no SADHI.")
+    candidatas = pagina.locator(GRADES).filter(
+        has_text="CH no Módulo"
+    )
+    candidatas.first.wait_for(state="visible", timeout=8000)
+    cabecalho = ["Disciplina", "CH no Módulo", "Agrupamento", "Módulo", "Total"]
+    relatorios = []
+    for candidata in candidatas.all():
+        dados = candidata.evaluate(LER, timeout=3000)
+        if dados and [c["texto"] for c in dados[0]] == cabecalho:
+            relatorios.append(dados)
+    if len(relatorios) != 1:
+        raise ValueError("A página não tem uma única tabela de disciplinas reconhecível.")
+    dados = relatorios[0]
+    modulos = {linha[3]["texto"] for linha in dados[1:] if len(linha) in (4, 5)}
+    if modulos != {periodo}:
+        raise ValueError("As ofertas estão ausentes ou pertencem a outro período.")
+    return dados
+
+
+def capturar_lote(contexto, banco):
+    links = list(vinculos_visiveis(contexto))
+    if not links or any(not link["celulas"] for link in links):
+        print("O lote precisa de um link direto 'Ver Vínculos' em cada linha da lista.")
+        print("Se há um botão único ou os links aparecem após selecionar o docente, descreva esse fluxo.")
+        return
+    print("Colunas da primeira linha da lista:")
+    for numero, texto in enumerate(links[0]["celulas"], 1):
+        print(f"  {numero}. {texto}")
+    coluna = input("Coluna com o nome do docente (Enter cancela): ").strip()
+    if not coluna.isdecimal() or int(coluna) < 1:
+        return
+    indice = int(coluna) - 1
+    docentes = {}
+    destinos = set()
+    for link in links:
+        celulas = link["celulas"]
+        if indice >= len(celulas) or not celulas[indice]:
+            print("Coluna de docente ausente ou vazia em uma linha. Lote cancelado.")
+            return
+        docente = celulas[indice]
+        if docente in docentes or link["url"] in destinos:
+            print("Há nomes ou destinos repetidos na lista. Lote cancelado.")
+            return
+        docentes[docente] = link["url"]
+        destinos.add(link["url"])
+    print(f"{len(docentes)} docentes com link direto na lista aberta:")
+    for docente in docentes:
+        print(f"  {docente}")
+    periodo = input("Período das ofertas (Enter cancela): ").strip()
+    if not periodo or input("Capturar os relatórios listados? [s/N] ").strip().lower() != "s":
+        return
+    pagina = contexto.new_page()
+    novas = []
+    existentes = 0
+    pendentes = []
+    try:
+        for docente, url in docentes.items():
+            chave = (docente, periodo, "disciplinas", "")
+            if banco.execute(
+                "SELECT 1 FROM capturas WHERE docente=? AND periodo=? AND tipo=? AND secao=?",
+                chave,
+            ).fetchone():
+                existentes += 1
+                continue
+            try:
+                dados = relatorio_disciplina(pagina, url, periodo)
+            except (Error, ValueError) as erro:
+                motivo = str(erro) if isinstance(erro, ValueError) else "relatório não carregou a tempo"
+                pendentes.append((docente, motivo))
+                continue
+            print(f"  {docente}: {len(dados)} linhas reconhecidas.")
+            novas.append((*chave, json.dumps(dados, ensure_ascii=False)))
+    finally:
+        pagina.close()
+
+    print(f"{len(novas)} capturas novas, {existentes} já existentes, {len(pendentes)} pendências.")
+    for docente, motivo in pendentes:
+        print(f"  {docente}: {motivo}")
+    if novas and input("Salvar as capturas novas? [s/N] ").strip().lower() == "s":
+        with banco:
+            banco.executemany("INSERT OR IGNORE INTO capturas VALUES (?,?,?,?,?)", novas)
+        print(f"Lote salvo em {BANCO}.")
+
+
 def capturar(contexto, banco):
     opcoes, diagnostico = tabelas(contexto)
     if not opcoes:
@@ -160,12 +272,14 @@ def main():
         print("Importador SADHI — leitura de tabelas HTML e grades ARIA")
         print("Faça login no navegador e abra a tabela desejada.")
         while navegador.is_connected() and contexto.pages:
-            comando = input("Enter para ler tabelas, i para inspecionar ou q para sair: ").strip().lower()
+            comando = input("Enter para ler tabelas, i para inspecionar, b para lote ou q para sair: ").strip().lower()
             if comando == "q":
                 break
             try:
                 if comando == "i":
                     inspecionar_navegacao(contexto)
+                elif comando == "b":
+                    capturar_lote(contexto, banco)
                 elif not comando:
                     capturar(contexto, banco)
             except Error:
