@@ -10,6 +10,11 @@ COLUNAS = (
     "docente", "periodo_captura", "secao", "turno", "disciplina", "turma",
     "ch_no_modulo", "agrupamento", "modulo",
 )
+COLUNAS_BLOCOS = (*COLUNAS, "id_oferta", "bloco_na_oferta", "aulas_consecutivas")
+DURACAO_POR_AGRUPAMENTO = {
+    "em pares de aulas geminadas": 2,
+    "quatro aulas geminadas": 4,
+}
 CABECALHO = ["Disciplina", "CH no Módulo", "Agrupamento", "Módulo", "Total"]
 TURNOS = {"manhã", "tarde", "noite"}
 
@@ -56,11 +61,33 @@ def ofertas(docente, periodo, secao, dados):
         raise ValueError(f"O total do SADHI ({total}) difere da soma das ofertas ({carga}).")
 
 
+def blocos_da_oferta(oferta, id_oferta):
+    docente, _, _, _, disciplina, turma, carga, agrupamento, modulo = oferta
+    if carga == 0:
+        return
+    contexto = f"{docente}, {disciplina}, {turma}, módulo {modulo}"
+    chave = " ".join(agrupamento.casefold().split())
+    duracao = DURACAO_POR_AGRUPAMENTO.get(chave)
+    if duracao is None:
+        raise ValueError(f"{contexto}: agrupamento sem regra cadastrada: {agrupamento!r}.")
+    quantidade, sobra = divmod(carga, duracao)
+    if sobra:
+        raise ValueError(f"{contexto}: CH {carga} não é múltipla de {duracao} aulas.")
+    for numero in range(1, quantidade + 1):
+        yield (*oferta, id_oferta, numero, duracao)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--banco", type=Path, default=Path("capturas_sadhi.sqlite"))
-    parser.add_argument("--saida", type=Path, default=Path("disciplinas_sadhi.csv"))
+    parser.add_argument("--saida", type=Path)
+    parser.add_argument(
+        "--blocos", action="store_true",
+        help="Exporta uma linha por bloco de aulas consecutivas.",
+    )
     args = parser.parse_args()
+    nome_padrao = "blocos_sadhi.csv" if args.blocos else "disciplinas_sadhi.csv"
+    saida = args.saida if args.saida is not None else Path(nome_padrao)
     linhas = []
     try:
         uri = args.banco.resolve().as_uri() + "?mode=ro"
@@ -77,15 +104,27 @@ def main():
                     parser.error(f"{docente}, {periodo}, seção {secao!r}: {erro}")
         if not linhas:
             parser.error("Nenhuma oferta de disciplina encontrada no banco.")
-        with args.saida.open("x", encoding="utf-8-sig", newline="") as arquivo:
+        colunas = COLUNAS
+        unidade = "ofertas exportadas"
+        if args.blocos:
+            linhas = [
+                bloco
+                for id_oferta, oferta in enumerate(linhas, 1)
+                for bloco in blocos_da_oferta(oferta, id_oferta)
+            ]
+            if not linhas:
+                parser.error("Nenhum bloco com carga positiva encontrado.")
+            colunas = COLUNAS_BLOCOS
+            unidade = "blocos exportados"
+        with saida.open("x", encoding="utf-8-sig", newline="") as arquivo:
             escritor = csv.writer(arquivo, delimiter=";")
-            escritor.writerow(COLUNAS)
+            escritor.writerow(colunas)
             escritor.writerows(linhas)
     except FileExistsError:
-        parser.error(f"{args.saida} já existe. Escolha outro arquivo com --saida.")
-    except (OSError, sqlite3.Error) as erro:
+        parser.error(f"{saida} já existe. Escolha outro arquivo com --saida.")
+    except (OSError, sqlite3.Error, ValueError) as erro:
         parser.error(str(erro))
-    print(f"{len(linhas)} ofertas exportadas para {args.saida}.")
+    print(f"{len(linhas)} {unidade} para {saida}.")
 
 
 if __name__ == "__main__":
