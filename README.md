@@ -18,6 +18,16 @@ python importador_sadhi.py
 
 Faça login na janela aberta pelo importador, navegue até a tabela desejada e volte ao terminal para revisar a captura. O importador grava as tabelas em `capturas_sadhi.sqlite` no diretório de execução. A captura usa a sessão local do navegador com interface gráfica.
 
+## Exportação das disciplinas
+
+Com o banco de capturas na pasta do projeto, execute.
+
+```bash
+python3 normalizar_disciplinas.py
+```
+
+O script lê `capturas_sadhi.sqlite` e cria `disciplinas_sadhi.csv` com uma linha por oferta. Para usar outros caminhos, informe `--banco` e `--saida`. O CSV usa ponto e vírgula como separador e preserva o texto de agrupamento do SADHI.
+
 ## Desenvolvimento com Codex
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
