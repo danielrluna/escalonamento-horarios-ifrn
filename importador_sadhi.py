@@ -70,6 +70,44 @@ def tabelas(contexto):
     return resultado, diagnostico
 
 
+def inspecionar_navegacao(contexto):
+    print("Diagnóstico de navegação do SADHI")
+    encontrou = False
+    for aba, pagina in enumerate(contexto.pages, 1):
+        for quadro, frame in enumerate(pagina.frames, 1):
+            url = urlsplit(frame.url)
+            if (url.scheme, url.netloc) != ("https", "lausana.ifrn.edu.br"):
+                continue
+            prefixo = f"Aba {aba}, quadro {quadro}"
+            try:
+                if frame.locator('input[type="password"]:visible').count():
+                    continue
+                encontrou = True
+                seletores = frame.locator(
+                    'select:visible,[role="combobox"]:visible,[role="listbox"]:visible'
+                )
+                detalhes = seletores.evaluate_all("""elementos => elementos.map(e => ({
+                    tag: e.localName,
+                    role: e.getAttribute('role'),
+                    opcoes: e.options ? e.options.length : e.querySelectorAll('[role="option"]').length
+                }))""")
+                print(f"  {prefixo}: {len(detalhes)} controles de seleção.")
+                for i, item in enumerate(detalhes, 1):
+                    tipo = item["role"] or item["tag"]
+                    print(f"    {i}. {tipo}: {item['opcoes']} opções no HTML.")
+                for rotulo, seletor in (
+                    ("campos de busca", 'input[type="search"]:visible,[role="searchbox"]:visible'),
+                    ("links", "a[href]:visible"),
+                    ("botões", 'button:visible,[role="button"]:visible,input[type="submit"]:visible'),
+                    ("controles de próxima página", 'a[rel="next"]:visible,[aria-label*="próxim" i]:visible'),
+                ):
+                    print(f"    {rotulo}: {frame.locator(seletor).count()}")
+            except Error:
+                print(f"  {prefixo}: mudou ou foi fechado durante a inspeção.")
+    if not encontrou:
+        print("  Abra a lista de docentes em uma aba do SADHI após o login.")
+
+
 def capturar(contexto, banco):
     opcoes, diagnostico = tabelas(contexto)
     if not opcoes:
@@ -122,10 +160,14 @@ def main():
         print("Importador SADHI — leitura de tabelas HTML e grades ARIA")
         print("Faça login no navegador e abra a tabela desejada.")
         while navegador.is_connected() and contexto.pages:
-            if input("Enter para ler as tabelas abertas ou q para sair: ").strip().lower() == "q":
+            comando = input("Enter para ler tabelas, i para inspecionar ou q para sair: ").strip().lower()
+            if comando == "q":
                 break
             try:
-                capturar(contexto, banco)
+                if comando == "i":
+                    inspecionar_navegacao(contexto)
+                elif not comando:
+                    capturar(contexto, banco)
             except Error:
                 print("A página mudou ou foi fechada. Reabra a tabela e tente novamente.")
         navegador.close()
