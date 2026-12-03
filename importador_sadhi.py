@@ -9,39 +9,74 @@ from playwright.sync_api import Error, sync_playwright
 SITE = "https://lausana.ifrn.edu.br/sadhi/"
 BANCO = Path("capturas_sadhi.sqlite").resolve()
 
-# Preserva células mescladas e os sinais usados em grades visuais.
-LER = """t => Array.from(t.rows).filter(r => r.getClientRects().length).map(r =>
-    Array.from(r.cells).map(c => ({
-        texto: c.innerText.trim(), linhas: c.rowSpan, colunas: c.colSpan,
-        fundo: getComputedStyle(c).backgroundColor,
-        marcas: Array.from(c.querySelectorAll('input[type=checkbox],input[type=radio]'))
-            .map(e => e.checked),
-        legendas: Array.from(c.querySelectorAll('[title],[aria-label],img[alt]'))
-            .map(e => e.title || e.getAttribute('aria-label') || e.alt).filter(Boolean),
-        dica: c.title
-    })))"""
+# Preserva o formato de captura usado no banco, inclusive para grades ARIA.
+LER = """t => {
+    const grade = 'table,[role="table"],[role="grid"],[role="treegrid"]';
+    const celula = 'th,td,[role="cell"],[role="gridcell"],[role="columnheader"],[role="rowheader"]';
+    const visivel = e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible';
+    const linhas = t.rows || t.querySelectorAll('[role="row"]');
+    return Array.from(linhas)
+        .filter(r => visivel(r) && r.closest(grade) === t)
+        .map(r => Array.from(r.cells || r.querySelectorAll(celula))
+            .filter(c => visivel(c) && c.closest('tr,[role="row"]') === r)
+            .map(c => ({
+                texto: c.innerText.trim(),
+                linhas: c.rowSpan ?? (Number(c.getAttribute('aria-rowspan')) || 1),
+                colunas: c.colSpan ?? (Number(c.getAttribute('aria-colspan')) || 1),
+                fundo: getComputedStyle(c).backgroundColor,
+                marcas: Array.from(c.querySelectorAll('input[type=checkbox],input[type=radio]'))
+                    .map(e => e.checked),
+                legendas: Array.from(c.querySelectorAll('[title],[aria-label],img[alt]'))
+                    .map(e => e.title || e.getAttribute('aria-label') || e.alt).filter(Boolean),
+                dica: c.title
+            })))
+        .filter(linha => linha.length);
+}"""
+GRADES = 'table:visible,[role="table"]:visible,[role="grid"]:visible,[role="treegrid"]:visible'
 
 
 def tabelas(contexto):
     resultado = []
-    for pagina in contexto.pages:
-        for frame in pagina.frames:
+    diagnostico = []
+    for aba, pagina in enumerate(contexto.pages, 1):
+        for quadro, frame in enumerate(pagina.frames, 1):
             url = urlsplit(frame.url)
+            prefixo = f"Aba {aba}, quadro {quadro}"
             if (url.scheme, url.netloc) != ("https", "lausana.ifrn.edu.br"):
+                diagnostico.append(f"{prefixo}: fora do domínio SADHI ou quadro sem URL própria.")
                 continue
-            if not (url.path.rstrip("/") + "/").startswith("/sadhi/"):
-                continue
-            for tabela in frame.locator("table:visible").all():
-                dados = tabela.evaluate(LER)
-                if dados:
-                    resultado.append(dados)
-    return resultado
+            try:
+                if frame.locator('input[type="password"]:visible').count():
+                    diagnostico.append(f"{prefixo}: formulário de login visível.")
+                    continue
+
+                candidatos = frame.locator(GRADES).all()
+                tabelas_lidas = 0
+                for tabela in candidatos:
+                    dados = tabela.evaluate(LER, timeout=3000)
+                    if dados:
+                        resultado.append(dados)
+                        tabelas_lidas += 1
+                nativos = frame.locator("table").count()
+                linhas_aria = frame.locator('[role="row"]:visible').count()
+                objetos = frame.locator("canvas:visible, embed:visible, object:visible").count()
+                diagnostico.append(
+                    f"{prefixo}: {nativos} tabelas HTML, {len(candidatos)} grades visíveis, "
+                    f"{linhas_aria} linhas ARIA visíveis, {objetos} objetos (canvas/embed/object), "
+                    f"{tabelas_lidas} grades com células legíveis."
+                )
+            except Error:
+                diagnostico.append(f"{prefixo}: mudou ou foi fechado durante a leitura.")
+    return resultado, diagnostico
 
 
 def capturar(contexto, banco):
-    opcoes = tabelas(contexto)
+    opcoes, diagnostico = tabelas(contexto)
     if not opcoes:
-        print("Nenhuma tabela HTML visível. Abra o relatório e aguarde o carregamento.")
+        print("Nenhuma grade legível encontrada. Abra o relatório e aguarde o carregamento.")
+        print("Diagnóstico da captura (apenas contagens da estrutura):")
+        for linha in diagnostico:
+            print(f"  {linha}")
         return
     for i, dados in enumerate(opcoes, 1):
         amostra = " | ".join(c["texto"] for linha in dados[:2] for c in linha)
@@ -84,6 +119,7 @@ def main():
             pagina.goto(SITE, wait_until="domcontentloaded")
         except Error:
             print("A abertura demorou ou falhou. Verifique a aba e tente recarregá-la.")
+        print("Importador SADHI — leitura de tabelas HTML e grades ARIA")
         print("Faça login no navegador e abra a tabela desejada.")
         while navegador.is_connected() and contexto.pages:
             if input("Enter para ler as tabelas abertas ou q para sair: ").strip().lower() == "q":
