@@ -209,38 +209,45 @@ def dias_da_grade(textos):
 
 
 def ler_disponibilidade(tabelas_do_relatorio):
-    """Valida todos os horários de cada turno antes de aceitar a captura."""
-    turnos = {}
+    """Valida a estrutura semanal e preserva os horários informados pelo SADHI."""
+    grupos = []
     for dados in tabelas_do_relatorio:
-        turno = None
+        grupo = None
         for linha in dados:
             textos = [" ".join(c["texto"].casefold().split()) for c in linha]
             if len(textos) != 6:
                 continue
-            if textos[0] in GRADE and dias_da_grade(textos[1:]) == DIAS_DISPONIBILIDADE:
-                turno = textos[0]
-                if turno in turnos:
-                    raise ValueError(f"Mais de uma grade de disponibilidade para {turno}.")
-                turnos[turno] = [linha]
+            if dias_da_grade(textos[1:]) == DIAS_DISPONIBILIDADE:
+                grupo = (linha, [])
+                grupos.append(grupo)
                 continue
             horario = FAIXA_HORARIA.fullmatch(textos[0])
-            if turno is None or horario is None:
+            if grupo is None or horario is None:
                 continue
             if any(status not in STATUS_DISPONIBILIDADE for status in textos[1:]):
                 raise ValueError(f"Status de disponibilidade desconhecido em {textos[0]}.")
-            turnos[turno].append(linha)
+            inicio, fim = (hora.zfill(5) for hora in horario.groups())
+            grupo[1].append((inicio, fim, linha))
 
-    for turno, horarios in GRADE.items():
-        linhas = turnos.get(turno, [])[1:]
-        faixas = [
-            tuple(hora.zfill(5) for hora in FAIXA_HORARIA.fullmatch(
-                " ".join(linha[0]["texto"].split())
-            ).groups())
-            for linha in linhas
-        ]
-        if tuple(faixas) != horarios:
-            return None
-    return [linha for turno in GRADE for linha in turnos[turno]]
+    tamanhos = [len(faixas) for _, faixas in grupos]
+    if tamanhos != [len(horarios) for horarios in GRADE.values()]:
+        return None
+    dados = []
+    diferencas = []
+    fim_anterior = ""
+    for (turno, horarios), (cabecalho, faixas) in zip(GRADE.items(), grupos):
+        dados.append(cabecalho)
+        for (inicio, fim, _), (inicio_local, fim_local) in zip(faixas, horarios):
+            # As posições são confiáveis se as faixas seguem a ordem do dia.
+            if not (fim_anterior <= inicio < fim <= "23:59"):
+                raise ValueError(f"Faixa fora de ordem ou inválida: {inicio} às {fim}.")
+            fim_anterior = fim
+            if (inicio, fim) != (inicio_local, fim_local):
+                diferencas.append(
+                    f"{turno}: SADHI {inicio}–{fim}, grade local {inicio_local}–{fim_local}"
+                )
+        dados.extend(linha for _, _, linha in faixas)
+    return dados, diferencas
 
 
 def relatorio_disponibilidade(pagina, url):
@@ -259,9 +266,9 @@ def relatorio_disponibilidade(pagina, url):
             tabelas_do_relatorio.extend(
                 candidata.evaluate(LER, timeout=2000) for candidata in candidatas.all()
             )
-        dados = ler_disponibilidade(tabelas_do_relatorio)
-        if dados is not None:
-            return dados
+        disponibilidade = ler_disponibilidade(tabelas_do_relatorio)
+        if disponibilidade is not None:
+            return disponibilidade
         pagina.wait_for_timeout(300)
     linhas = [linha for dados in tabelas_do_relatorio for linha in dados if linha]
     faixas = [
@@ -339,7 +346,9 @@ def capturar_lote(contexto, banco, tipo="disciplinas"):
                 continue
             try:
                 if tipo == "disponibilidade":
-                    dados = relatorio_disponibilidade(pagina, url)
+                    dados, diferencas = relatorio_disponibilidade(pagina, url)
+                    for diferenca in diferencas:
+                        print(f"  {docente}: {diferenca}.")
                 else:
                     dados = relatorio_disciplina(pagina, url, periodo, carga)
             except (Error, ValueError) as erro:
