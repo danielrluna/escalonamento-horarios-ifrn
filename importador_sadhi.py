@@ -199,7 +199,13 @@ DIAS_DISPONIBILIDADE = [
     "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
 ]
 STATUS_DISPONIBILIDADE = {"preferencial", "não preferencial"}
-FAIXA_HORARIA = re.compile(r"(\d{2}:\d{2})\s+às\s+(\d{2}:\d{2})", re.IGNORECASE)
+FAIXA_HORARIA = re.compile(
+    r"(\d{1,2}:\d{2})\s*(?:às|as|[-–—])\s*(\d{1,2}:\d{2})", re.IGNORECASE
+)
+
+
+def dias_da_grade(textos):
+    return [re.sub(r"\s*[-‑–—]\s*|\s+", "-", dia) for dia in textos]
 
 
 def ler_disponibilidade(tabelas_do_relatorio):
@@ -211,7 +217,7 @@ def ler_disponibilidade(tabelas_do_relatorio):
             textos = [" ".join(c["texto"].casefold().split()) for c in linha]
             if len(textos) != 6:
                 continue
-            if textos[0] in GRADE and textos[1:] == DIAS_DISPONIBILIDADE:
+            if textos[0] in GRADE and dias_da_grade(textos[1:]) == DIAS_DISPONIBILIDADE:
                 turno = textos[0]
                 if turno in turnos:
                     raise ValueError(f"Mais de uma grade de disponibilidade para {turno}.")
@@ -227,7 +233,9 @@ def ler_disponibilidade(tabelas_do_relatorio):
     for turno, horarios in GRADE.items():
         linhas = turnos.get(turno, [])[1:]
         faixas = [
-            FAIXA_HORARIA.fullmatch(" ".join(linha[0]["texto"].split())).groups()
+            tuple(hora.zfill(5) for hora in FAIXA_HORARIA.fullmatch(
+                " ".join(linha[0]["texto"].split())
+            ).groups())
             for linha in linhas
         ]
         if tuple(faixas) != horarios:
@@ -238,6 +246,7 @@ def ler_disponibilidade(tabelas_do_relatorio):
 def relatorio_disponibilidade(pagina, url):
     abrir_relatorio(pagina, url)
     limite = monotonic() + 12
+    tabelas_do_relatorio = []
     while monotonic() < limite:
         tabelas_do_relatorio = []
         for frame in pagina.frames:
@@ -246,7 +255,7 @@ def relatorio_disponibilidade(pagina, url):
                 continue
             if frame.locator('input[type="password"]:visible').count():
                 raise ValueError("O SADHI mostrou um formulário de login.")
-            candidatas = frame.locator(GRADES).filter(has_text="Segunda-feira")
+            candidatas = frame.locator(GRADES)
             tabelas_do_relatorio.extend(
                 candidata.evaluate(LER, timeout=2000) for candidata in candidatas.all()
             )
@@ -254,7 +263,22 @@ def relatorio_disponibilidade(pagina, url):
         if dados is not None:
             return dados
         pagina.wait_for_timeout(300)
-    raise ValueError("Grade de disponibilidade incompleta ou ausente em Ver Disponibilidade.")
+    linhas = [linha for dados in tabelas_do_relatorio for linha in dados if linha]
+    faixas = [
+        linha for linha in linhas
+        if FAIXA_HORARIA.fullmatch(" ".join(linha[0]["texto"].split()))
+    ]
+    cabecalhos = sum(
+        len(linha) == 6 and dias_da_grade(
+            [" ".join(c["texto"].casefold().split()) for c in linha[1:]]
+        ) == DIAS_DISPONIBILIDADE
+        for linha in linhas
+    )
+    raise ValueError(
+        "Grade de disponibilidade não reconhecida em Ver Disponibilidade "
+        f"({len(tabelas_do_relatorio)} grades visíveis, {cabecalhos} cabeçalhos "
+        f"com dias reconhecidos, {len(faixas)} faixas horárias reconhecidas)."
+    )
 
 
 def capturar_lote(contexto, banco, tipo="disciplinas"):
@@ -297,6 +321,7 @@ def capturar_lote(contexto, banco, tipo="disciplinas"):
     existentes = 0
     pendentes = []
     sem_carga = []
+    nao_tentadas = 0
     try:
         for docente, (url, carga) in docentes.items():
             chave = (docente, periodo, tipo, "")
@@ -320,6 +345,9 @@ def capturar_lote(contexto, banco, tipo="disciplinas"):
             except (Error, ValueError) as erro:
                 motivo = str(erro) if isinstance(erro, ValueError) else "o navegador não concluiu a leitura do relatório"
                 pendentes.append((docente, carga, motivo))
+                if tipo == "disponibilidade" and not novas and len(pendentes) == 3:
+                    nao_tentadas = len(docentes) - existentes - len(pendentes)
+                    break
                 continue
             if dados is None:
                 sem_carga.append((docente, "sem carga informada e sem tabela de vínculos"))
@@ -333,6 +361,8 @@ def capturar_lote(contexto, banco, tipo="disciplinas"):
         f"{len(novas)} capturas novas, {existentes} já existentes, "
         f"{len(sem_carga)} sem aulas no período, {len(pendentes)} pendências."
     )
+    if nao_tentadas:
+        print(f"{nao_tentadas} restantes sem tentativa após três falhas iniciais de disponibilidade.")
     for docente, motivo in sem_carga:
         print(f"  {docente}: {motivo}.")
     for docente, carga, motivo in pendentes:
