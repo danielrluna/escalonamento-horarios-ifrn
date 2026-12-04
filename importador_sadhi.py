@@ -99,11 +99,11 @@ def inspecionar_navegacao(contexto):
                 for i, item in enumerate(detalhes, 1):
                     tipo = item["role"] or item["tag"]
                     print(f"    {i}. {tipo}: {item['opcoes']} opções no HTML.")
-                for papel in ("link", "button"):
-                    vinculos = frame.get_by_role(
-                        papel, name=re.compile(r"^Ver vínculos$", re.IGNORECASE)
-                    ).filter(visible=True).count()
-                    print(f"    'Ver vínculos' ({papel}): {vinculos}")
+                for rotulo in ("Ver vínculos", "Ver Disponibilidade"):
+                    nome = re.compile(rf"^{re.escape(rotulo)}$", re.IGNORECASE)
+                    for papel in ("link", "button"):
+                        total = frame.get_by_role(papel, name=nome).filter(visible=True).count()
+                        print(f"    '{rotulo}' ({papel}): {total}")
                 for rotulo, seletor in (
                     ("campos de busca", 'input[type="search"]:visible,[role="searchbox"]:visible'),
                     ("links", "a[href]:visible"),
@@ -117,14 +117,17 @@ def inspecionar_navegacao(contexto):
         print("  Abra a lista de docentes em uma aba do SADHI após o login.")
 
 
-def vinculos_visiveis(contexto):
+def links_visiveis(contexto, rotulo):
     """Lê links explícitos de relatórios na lista que o operador abriu."""
+    nome = re.compile(rf"^{re.escape(rotulo)}$", re.IGNORECASE)
     for pagina in contexto.pages:
         for frame in pagina.frames:
             origem = urlsplit(frame.url)
             if (origem.scheme, origem.netloc) != ("https", "lausana.ifrn.edu.br"):
                 continue
-            links = frame.get_by_role("link", name=re.compile(r"^Ver vínculos$", re.IGNORECASE))
+            links = frame.get_by_role("link", name=nome).or_(
+                frame.get_by_role("button", name=nome)
+            ).and_(frame.locator("a[href]"))
             for link in links.filter(visible=True).all():
                 item = link.evaluate("""a => {
                     const linha = a.closest('tr,[role="row"]');
@@ -251,13 +254,14 @@ def relatorio_disponibilidade(pagina, url):
         if dados is not None:
             return dados
         pagina.wait_for_timeout(300)
-    raise ValueError("Grade de disponibilidade incompleta ou ausente em Ver vínculos.")
+    raise ValueError("Grade de disponibilidade incompleta ou ausente em Ver Disponibilidade.")
 
 
 def capturar_lote(contexto, banco, tipo="disciplinas"):
-    links = list(vinculos_visiveis(contexto))
+    rotulo = "Ver Disponibilidade" if tipo == "disponibilidade" else "Ver vínculos"
+    links = list(links_visiveis(contexto, rotulo))
     if not links or any(not link["celulas"] for link in links):
-        print("O lote precisa de um link direto 'Ver vínculos' em cada linha da lista.")
+        print(f"O lote precisa de um link direto '{rotulo}' em cada linha da lista.")
         print("Se há um botão único ou os links aparecem após selecionar o docente, descreva esse fluxo.")
         return
     print("Colunas da primeira linha da lista:")
