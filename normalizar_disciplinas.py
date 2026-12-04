@@ -118,11 +118,20 @@ def main():
         colunas = COLUNAS
         unidade = "ofertas exportadas"
         if args.blocos:
-            linhas = [
-                bloco
-                for id_oferta, oferta in enumerate(linhas, 1)
-                for bloco in blocos_da_oferta(oferta, id_oferta)
-            ]
+            blocos = []
+            pendencias = []
+            for id_oferta, oferta in enumerate(linhas, 1):
+                try:
+                    blocos.extend(blocos_da_oferta(oferta, id_oferta))
+                except ValueError as erro:
+                    pendencias.append(str(erro))
+            if pendencias:
+                detalhes = "\n".join(f"  - {pendencia}" for pendencia in pendencias)
+                parser.error(
+                    f"{len(pendencias)} ofertas precisam de revisão antes de gerar os blocos.\n"
+                    f"{detalhes}"
+                )
+            linhas = blocos
             if not linhas:
                 parser.error("Nenhum bloco com carga positiva encontrado.")
             colunas = COLUNAS_BLOCOS
