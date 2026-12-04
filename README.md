@@ -56,6 +56,14 @@ python3 normalizar_disciplinas.py --blocos --modulo 2027.1 --secao-vazia --saida
 
 Se houver agrupamentos sem regra ou cargas incompatíveis, o comando lista todas as ofertas que precisam ser revistas antes de criar o CSV.
 
+## Encaixes na grade do campus
+
+```bash
+python3 gerar_encaixes.py blocos_2027_1_lote.csv --saida encaixes_2027_1.csv
+```
+
+Cada linha indica um possível dia e horário de início de um bloco no turno da oferta. A grade de segunda a sexta tem seis horários pela manhã, seis à tarde e quatro à noite. A coluna `minutos_de_intervalo` soma o tempo de pausa entre as aulas do bloco. Os encaixes são candidatos calculados a partir da grade. A escolha do horário ainda depende da regra sobre intervalos, da disponibilidade e dos conflitos entre ofertas.
+
 ## Desenvolvimento com Codex
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
