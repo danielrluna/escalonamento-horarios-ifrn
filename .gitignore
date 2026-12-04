@@ -10,3 +10,4 @@ __pycache__/
 *.xlsx
 dados/
 playwright/.auth/
+/grade_semanal*.html
