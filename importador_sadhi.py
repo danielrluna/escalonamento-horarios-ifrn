@@ -209,44 +209,61 @@ def dias_da_grade(textos):
 
 
 def ler_disponibilidade(tabelas_do_relatorio):
-    """Valida a estrutura semanal e preserva os horários informados pelo SADHI."""
-    grupos = []
+    """Reconstrói os turnos mesmo quando os cabeçalhos são lidos primeiro."""
+    cabecalhos = []
+    faixas = []
     for dados in tabelas_do_relatorio:
-        grupo = None
-        for linha in dados:
-            textos = [" ".join(c["texto"].casefold().split()) for c in linha]
-            if len(textos) != 6:
-                continue
-            if dias_da_grade(textos[1:]) == DIAS_DISPONIBILIDADE:
-                grupo = (linha, [])
-                grupos.append(grupo)
-                continue
+        linhas = [
+            (linha, [" ".join(c["texto"].casefold().split()) for c in linha])
+            for linha in dados if linha
+        ]
+        titulos = [
+            linha for linha, textos in linhas
+            if len(textos) == 6 and dias_da_grade(textos[1:]) == DIAS_DISPONIBILIDADE
+        ]
+        if not titulos:
+            continue
+        cabecalhos.extend(titulos)
+        for linha, textos in linhas:
             horario = FAIXA_HORARIA.fullmatch(textos[0])
-            if grupo is None or horario is None:
+            if horario is None:
                 continue
-            if any(status not in STATUS_DISPONIBILIDADE for status in textos[1:]):
-                raise ValueError(f"Status de disponibilidade desconhecido em {textos[0]}.")
+            # Ignora células extras vazias sem deslocar os cinco status do SADHI.
+            celulas = [
+                (celula, texto)
+                for celula, texto in zip(linha[1:], textos[1:])
+                if texto
+            ]
+            if len(celulas) != len(DIAS_DISPONIBILIDADE):
+                raise ValueError(
+                    f"Faixa {textos[0]}: esperados cinco status, encontrados {len(celulas)}."
+                )
+            status_invalidos = [texto for _, texto in celulas if texto not in STATUS_DISPONIBILIDADE]
+            if status_invalidos:
+                raise ValueError(f"Faixa {textos[0]}: status desconhecido {status_invalidos[0]!r}.")
             inicio, fim = (hora.zfill(5) for hora in horario.groups())
-            grupo[1].append((inicio, fim, linha))
+            faixas.append((inicio, fim, [linha[0], *(celula for celula, _ in celulas)]))
 
-    tamanhos = [len(faixas) for _, faixas in grupos]
-    if tamanhos != [len(horarios) for horarios in GRADE.values()]:
+    if len(cabecalhos) != len(GRADE) or len(faixas) != sum(map(len, GRADE.values())):
         return None
+    faixas.sort(key=lambda item: item[0])
     dados = []
     diferencas = []
     fim_anterior = ""
-    for (turno, horarios), (cabecalho, faixas) in zip(GRADE.items(), grupos):
+    posicao = 0
+    for (turno, horarios), cabecalho in zip(GRADE.items(), cabecalhos):
         dados.append(cabecalho)
-        for (inicio, fim, _), (inicio_local, fim_local) in zip(faixas, horarios):
-            # As posições são confiáveis se as faixas seguem a ordem do dia.
+        for inicio_local, fim_local in horarios:
+            inicio, fim, linha = faixas[posicao]
+            posicao += 1
             if not (fim_anterior <= inicio < fim <= "23:59"):
-                raise ValueError(f"Faixa fora de ordem ou inválida: {inicio} às {fim}.")
+                raise ValueError(f"Faixa sobreposta ou inválida: {inicio} às {fim}.")
             fim_anterior = fim
             if (inicio, fim) != (inicio_local, fim_local):
                 diferencas.append(
                     f"{turno}: SADHI {inicio}–{fim}, grade local {inicio_local}–{fim_local}"
                 )
-        dados.extend(linha for _, _, linha in faixas)
+            dados.append(linha)
     return dados, diferencas
 
 
