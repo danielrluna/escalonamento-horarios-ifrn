@@ -70,6 +70,16 @@ python3 gerar_encaixes.py blocos_2027_1_lote.csv --saida encaixes_2027_1.csv
 
 Cada linha indica um possível dia e horário de início de um bloco no turno da oferta. A grade de segunda a sexta tem seis horários pela manhã, seis à tarde e quatro à noite. A coluna `minutos_de_intervalo` soma o tempo de pausa entre as aulas do bloco. Os encaixes são candidatos calculados a partir da grade. A escolha do horário ainda depende da regra sobre intervalos, da disponibilidade e dos conflitos entre ofertas.
 
+## Preferências docentes nos encaixes
+
+Com as disponibilidades já salvas no SQLite, execute:
+
+```bash
+python cruzar_disponibilidade.py encaixes_2027_1.csv --saida encaixes_2027_1_com_disponibilidade.csv
+```
+
+O cruzamento usa docente, módulo, dia e faixa horária exata. Cada linha ganha três contagens de aulas: `preferenciais`, `nao_preferenciais` e `sem_informacao`. Uma captura ausente ou uma faixa divergente aparece como aula sem informação. Todas as opções de encaixe continuam no CSV para que o escalonador possa aplicar as regras de preferência.
+
 ## Desenvolvimento com Codex
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
