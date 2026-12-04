@@ -26,6 +26,12 @@ A captura em lote usa os links da lista aberta e não percorre outras páginas. 
 
 O resumo indica quem está sem aulas no período. Isso inclui registros com `0 h/a` na lista e aqueles cuja carga não aparece e cuja página de vínculos abre sem tabela. Falhas de navegação, de autenticação ou de leitura com carga informada aparecem como pendências.
 
+## Captura da disponibilidade docente
+
+Confira se **Disponibilidade de horários** aparece na página **Ver vínculos** do docente. Volte à lista do período no navegador e digite `v` no terminal para capturar as grades dessa lista. Informe a coluna com o nome e o período. O lote pede confirmação antes de gravar as capturas novas sob o tipo `disponibilidade` no SQLite.
+
+O importador confere os 80 horários da semana e lê os rótulos **Preferencial** e **Não Preferencial** nas células. A grade incompleta, um rótulo desconhecido ou uma página sem a tabela aparecem como pendência. Se a disponibilidade estiver em outra página do SADHI, abra a tabela e use a captura manual, pressionando Enter no terminal e escolhendo o tipo `h`.
+
 ## Exportação das disciplinas
 
 Com o banco de capturas na pasta do projeto, execute.
