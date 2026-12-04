@@ -1,1 +1,2 @@
 playwright
+ortools>=9.12,<10
