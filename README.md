@@ -80,6 +80,19 @@ python cruzar_disponibilidade.py encaixes_2027_1.csv --saida encaixes_2027_1_com
 
 O cruzamento usa docente, módulo, dia e faixa horária exata. Cada linha ganha três contagens de aulas: `preferenciais`, `nao_preferenciais` e `sem_informacao`. Uma captura ausente ou uma faixa divergente aparece como aula sem informação. Todas as opções de encaixe continuam no CSV para que o escalonador possa aplicar as regras de preferência.
 
+## Primeira proposta de grade semanal
+
+Com a `.venv` ativa:
+
+```bash
+python -m pip install -r requirements.txt
+python escalonar.py encaixes_2027_1_com_disponibilidade.csv --saida proposta_grade_2027_1.csv
+```
+
+O CP-SAT escolhe um encaixe por bloco e impede sobreposição de docente ou turma dentro do módulo. Por padrão, permite atravessar intervalos dentro do turno, penaliza horários não preferenciais e prioriza opções com informação de disponibilidade. Em um agrupamento misto, a aula avulsa não fica imediatamente antes ou depois do par da mesma oferta. Para cenários mais restritos, use `--proibir-intervalos` ou `--bloquear-nao-preferenciais`. O segundo exige que todas as aulas do encaixe estejam marcadas como preferenciais.
+
+O limite padrão de busca é de 60 segundos. Use `--tempo` para mudar esse limite. A saída indica se a solução é ótima ou apenas viável dentro do tempo. A proposta ainda precisa das regras de prioridade do campus, das restrições de salas e de eventuais exceções de simultaneidade.
+
 ## Desenvolvimento com Codex
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
