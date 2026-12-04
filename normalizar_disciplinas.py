@@ -11,9 +11,11 @@ COLUNAS = (
     "ch_no_modulo", "agrupamento", "modulo",
 )
 COLUNAS_BLOCOS = (*COLUNAS, "id_oferta", "bloco_na_oferta", "aulas_consecutivas")
-DURACAO_POR_AGRUPAMENTO = {
-    "em pares de aulas geminadas": 2,
-    "quatro aulas geminadas": 4,
+BLOCOS_POR_AGRUPAMENTO = {
+    "em pares de aulas geminadas": (2,),
+    "quatro aulas geminadas": (4,),
+    "duas aulas geminadas e uma separada": (2, 1),
+    "indiferente": (1,),
 }
 CABECALHO = ["Disciplina", "CH no Módulo", "Agrupamento", "Módulo", "Total"]
 TURNOS = {"manhã", "tarde", "noite"}
@@ -67,13 +69,17 @@ def blocos_da_oferta(oferta, id_oferta):
         return
     contexto = f"{docente}, {disciplina}, {turma}, módulo {modulo}"
     chave = " ".join(agrupamento.casefold().split())
-    duracao = DURACAO_POR_AGRUPAMENTO.get(chave)
-    if duracao is None:
+    padrao = BLOCOS_POR_AGRUPAMENTO.get(chave)
+    if padrao is None:
         raise ValueError(f"{contexto}: agrupamento sem regra cadastrada: {agrupamento!r}.")
-    quantidade, sobra = divmod(carga, duracao)
+    total_do_padrao = sum(padrao)
+    quantidade, sobra = divmod(carga, total_do_padrao)
     if sobra:
-        raise ValueError(f"{contexto}: CH {carga} não é múltipla de {duracao} aulas.")
-    for numero in range(1, quantidade + 1):
+        raise ValueError(
+            f"{contexto}: CH {carga} não é múltipla das {total_do_padrao} aulas "
+            f"do agrupamento {agrupamento!r}."
+        )
+    for numero, duracao in enumerate(padrao * quantidade, 1):
         yield (*oferta, id_oferta, numero, duracao)
 
 
