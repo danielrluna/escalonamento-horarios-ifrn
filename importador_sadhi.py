@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout, sync_playwright
 
+from gerar_encaixes import GRADE
+
 SITE = "https://lausana.ifrn.edu.br/sadhi/"
 BANCO = Path("capturas_sadhi.sqlite").resolve()
 
@@ -136,19 +138,21 @@ def vinculos_visiveis(contexto):
                         yield item
 
 
-def relatorio_disciplina(pagina, url, periodo, carga):
+def abrir_relatorio(pagina, url):
     try:
         resposta = pagina.goto(url, wait_until="domcontentloaded", timeout=25000)
     except PlaywrightTimeout as erro:
         raise ValueError("A navegação não terminou em 25 segundos.") from erro
     origem = urlsplit(pagina.url)
-    sadhi = ("https", "lausana.ifrn.edu.br")
-    if (origem.scheme, origem.netloc) != sadhi:
+    if (origem.scheme, origem.netloc) != ("https", "lausana.ifrn.edu.br"):
         raise ValueError("A página redirecionou para fora do SADHI. Verifique o login.")
     if resposta is None or not resposta.ok:
         status = f"HTTP {resposta.status}" if resposta else "sem resposta"
         raise ValueError(f"O relatório não abriu ({status}).")
 
+def relatorio_disciplina(pagina, url, periodo, carga):
+    abrir_relatorio(pagina, url)
+    sadhi = ("https", "lausana.ifrn.edu.br")
     cabecalho = ["disciplina", "ch no módulo", "agrupamento", "módulo", "total"]
     limite = monotonic() + 12
     quadros = grades = 0
@@ -188,7 +192,69 @@ def relatorio_disciplina(pagina, url, periodo, carga):
     )
 
 
-def capturar_lote(contexto, banco):
+DIAS_DISPONIBILIDADE = [
+    "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
+]
+STATUS_DISPONIBILIDADE = {"preferencial", "não preferencial"}
+FAIXA_HORARIA = re.compile(r"(\d{2}:\d{2})\s+às\s+(\d{2}:\d{2})", re.IGNORECASE)
+
+
+def ler_disponibilidade(tabelas_do_relatorio):
+    """Valida todos os horários de cada turno antes de aceitar a captura."""
+    turnos = {}
+    for dados in tabelas_do_relatorio:
+        turno = None
+        for linha in dados:
+            textos = [" ".join(c["texto"].casefold().split()) for c in linha]
+            if len(textos) != 6:
+                continue
+            if textos[0] in GRADE and textos[1:] == DIAS_DISPONIBILIDADE:
+                turno = textos[0]
+                if turno in turnos:
+                    raise ValueError(f"Mais de uma grade de disponibilidade para {turno}.")
+                turnos[turno] = [linha]
+                continue
+            horario = FAIXA_HORARIA.fullmatch(textos[0])
+            if turno is None or horario is None:
+                continue
+            if any(status not in STATUS_DISPONIBILIDADE for status in textos[1:]):
+                raise ValueError(f"Status de disponibilidade desconhecido em {textos[0]}.")
+            turnos[turno].append(linha)
+
+    for turno, horarios in GRADE.items():
+        linhas = turnos.get(turno, [])[1:]
+        faixas = [
+            FAIXA_HORARIA.fullmatch(" ".join(linha[0]["texto"].split())).groups()
+            for linha in linhas
+        ]
+        if tuple(faixas) != horarios:
+            return None
+    return [linha for turno in GRADE for linha in turnos[turno]]
+
+
+def relatorio_disponibilidade(pagina, url):
+    abrir_relatorio(pagina, url)
+    limite = monotonic() + 12
+    while monotonic() < limite:
+        tabelas_do_relatorio = []
+        for frame in pagina.frames:
+            endereco = urlsplit(frame.url)
+            if (endereco.scheme, endereco.netloc) != ("https", "lausana.ifrn.edu.br"):
+                continue
+            if frame.locator('input[type="password"]:visible').count():
+                raise ValueError("O SADHI mostrou um formulário de login.")
+            candidatas = frame.locator(GRADES).filter(has_text="Segunda-feira")
+            tabelas_do_relatorio.extend(
+                candidata.evaluate(LER, timeout=2000) for candidata in candidatas.all()
+            )
+        dados = ler_disponibilidade(tabelas_do_relatorio)
+        if dados is not None:
+            return dados
+        pagina.wait_for_timeout(300)
+    raise ValueError("Grade de disponibilidade incompleta ou ausente em Ver vínculos.")
+
+
+def capturar_lote(contexto, banco, tipo="disciplinas"):
     links = list(vinculos_visiveis(contexto))
     if not links or any(not link["celulas"] for link in links):
         print("O lote precisa de um link direto 'Ver vínculos' em cada linha da lista.")
@@ -216,7 +282,7 @@ def capturar_lote(contexto, banco):
         carga = cargas[0] if len(cargas) == 1 else None
         docentes[docente] = (link["url"], carga)
         destinos.add(link["url"])
-    print(f"{len(docentes)} docentes com link direto na lista aberta:")
+    print(f"{len(docentes)} docentes com link direto na lista aberta ({tipo}):")
     for docente, (_, carga) in docentes.items():
         print(f"  {docente}: {carga or 'carga não identificada na lista'}")
     periodo = input("Período das ofertas (Enter cancela): ").strip()
@@ -229,18 +295,24 @@ def capturar_lote(contexto, banco):
     sem_carga = []
     try:
         for docente, (url, carga) in docentes.items():
-            chave = (docente, periodo, "disciplinas", "")
+            chave = (docente, periodo, tipo, "")
             if banco.execute(
                 "SELECT 1 FROM capturas WHERE docente=? AND periodo=? AND tipo=? AND secao=?",
                 chave,
             ).fetchone():
                 existentes += 1
                 continue
-            if carga and re.fullmatch(r"0+(?:[.,]0+)?\s*h/a", carga, re.IGNORECASE):
+            if (
+                tipo == "disciplinas" and carga
+                and re.fullmatch(r"0+(?:[.,]0+)?\s*h/a", carga, re.IGNORECASE)
+            ):
                 sem_carga.append((docente, "0 h/a na lista do SADHI"))
                 continue
             try:
-                dados = relatorio_disciplina(pagina, url, periodo, carga)
+                if tipo == "disponibilidade":
+                    dados = relatorio_disponibilidade(pagina, url)
+                else:
+                    dados = relatorio_disciplina(pagina, url, periodo, carga)
             except (Error, ValueError) as erro:
                 motivo = str(erro) if isinstance(erro, ValueError) else "o navegador não concluiu a leitura do relatório"
                 pendentes.append((docente, carga, motivo))
@@ -319,7 +391,7 @@ def main():
         print("Importador SADHI — leitura de tabelas HTML e grades ARIA")
         print("Faça login no navegador e abra a tabela desejada.")
         while navegador.is_connected() and contexto.pages:
-            comando = input("Enter para ler tabelas, i para inspecionar, b para lote ou q para sair: ").strip().lower()
+            comando = input("Enter para ler tabelas, i para inspecionar, b para disciplinas, v para disponibilidade ou q para sair: ").strip().lower()
             if comando == "q":
                 break
             try:
@@ -327,6 +399,8 @@ def main():
                     inspecionar_navegacao(contexto)
                 elif comando == "b":
                     capturar_lote(contexto, banco)
+                elif comando == "v":
+                    capturar_lote(contexto, banco, tipo="disponibilidade")
                 elif not comando:
                     capturar(contexto, banco)
             except Error:
