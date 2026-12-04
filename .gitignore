@@ -1,13 +1,40 @@
+# Ambiente Python
 .venv/
 __pycache__/
 *.py[cod]
+
+# Credenciais e autenticação
 .env
 .env.*
+playwright/.auth/
+
+# Bancos de dados locais
 *.sqlite*
 *.db
 *.db-*
+
+# Dados coletados e processados
 *.csv
 *.xlsx
 dados/
-playwright/.auth/
+data/raw/
+data/processed/
+
+# Resultados privados dos experimentos
+experiments/private/
+
+# Visualizações locais
 /grade_semanal*.html
+
+# Permitir dados públicos de exemplo
+!data/examples/**/*.csv
+
+# Editores e arquivos temporários
+.vscode/
+.idea/
+*.swp
+*~
+
+# Experimentos locais anteriores
+/experiments/EXP001_baseline/
+/experiments/EXP002_disponibilidade/
