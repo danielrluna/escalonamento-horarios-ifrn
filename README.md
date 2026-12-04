@@ -46,7 +46,7 @@ python3 normalizar_disciplinas.py --blocos
 
 O comando cria `blocos_sadhi.csv`. Cada linha representa um bloco de aulas consecutivas de uma oferta e mantém os dados de origem. A coluna `aulas_consecutivas` indica a duração do bloco. Para somar as aulas geradas, use essa coluna, pois `ch_no_modulo` repete a carga da oferta em cada bloco.
 
-A exportação reconhece os agrupamentos de duas e quatro aulas observados no SADHI. Se a carga positiva for incompatível com a duração ou o agrupamento não tiver regra cadastrada, o comando identifica a oferta e interrompe a exportação. O identificador da oferta vale dentro do CSV gerado.
+A exportação reconhece pares e grupos de quatro aulas geminadas. Para **Duas aulas geminadas e uma separada**, cada três aulas geram um bloco de duas e um bloco unitário. O agrupamento original permanece no CSV para o escalonador manter a aula unitária separada do par. Para **Indiferente**, cada aula gera um bloco unitário sem exigência de geminação. Se a carga positiva for incompatível com a duração ou o agrupamento não tiver regra cadastrada, o comando identifica a oferta e interrompe a exportação. O identificador da oferta vale dentro do CSV gerado.
 
 Para gerar os blocos de um lote de 2027.1, use:
 
