@@ -67,6 +67,9 @@ def blocos_da_oferta(oferta, id_oferta):
     docente, _, _, _, disciplina, turma, carga, agrupamento, modulo = oferta
     if carga == 0:
         return
+    if carga == 1:
+        yield (*oferta, id_oferta, 1, 1)
+        return
     contexto = f"{docente}, {disciplina}, {turma}, módulo {modulo}"
     chave = " ".join(agrupamento.casefold().split())
     padrao = BLOCOS_POR_AGRUPAMENTO.get(chave)
