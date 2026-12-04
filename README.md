@@ -30,7 +30,7 @@ O resumo indica quem está sem aulas no período. Isso inclui registros com `0 h
 
 Abra a lista do período que mostra **Ver Disponibilidade** ao lado dos docentes e digite `v` no terminal. O lote abre a grade **Disponibilidade de horários** pelos links dessa lista. Informe a coluna com o nome e o período. O lote pede confirmação antes de gravar as capturas novas sob o tipo `disponibilidade` no SQLite.
 
-O importador confere os 80 horários da semana e lê os rótulos **Preferencial** e **Não Preferencial** nas células. A grade incompleta, um rótulo desconhecido ou uma página sem a tabela aparecem como pendência. Se a disponibilidade estiver em outra página do SADHI, abra a tabela e use a captura manual, pressionando Enter no terminal e escolhendo o tipo `h`.
+O importador confere a estrutura dos 80 horários da semana, mantém as faixas mostradas no SADHI e avisa se elas diferirem da grade local. Ele lê os rótulos **Preferencial** e **Não Preferencial** nas células. A grade incompleta, um rótulo desconhecido ou uma página sem a tabela aparecem como pendência. Se a disponibilidade estiver em outra página do SADHI, abra a tabela e use a captura manual, pressionando Enter no terminal e escolhendo o tipo `h`.
 
 ## Exportação das disciplinas
 
