@@ -93,6 +93,15 @@ O CP-SAT escolhe um encaixe por bloco e impede sobreposição de docente ou turm
 
 O limite padrão de busca é de 60 segundos. Use `--tempo` para mudar esse limite. A saída indica se a solução é ótima ou apenas viável dentro do tempo. A proposta ainda precisa das regras de prioridade do campus, das restrições de salas e de eventuais exceções de simultaneidade.
 
+## Abrir a grade no navegador
+
+```bash
+python3 visualizar_grade.py proposta_grade_2027_1.csv
+xdg-open grade_semanal.html
+```
+
+Selecione o módulo e a turma ou docente. A página mostra os encontros na semana, os horários não preferenciais e os intervalos atravessados. Use **Imprimir / salvar PDF** para imprimir a vista atual. O HTML funciona localmente e contém os dados da proposta. Se usar `--saida` com um nome personalizado, coloque o arquivo em `dados/` para mantê-lo fora do Git.
+
 ## Desenvolvimento com Codex
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
