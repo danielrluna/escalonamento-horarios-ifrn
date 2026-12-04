@@ -48,6 +48,14 @@ O comando cria `blocos_sadhi.csv`. Cada linha representa um bloco de aulas conse
 
 A exportação reconhece os agrupamentos de duas e quatro aulas observados no SADHI. Se a carga positiva for incompatível com a duração ou o agrupamento não tiver regra cadastrada, o comando identifica a oferta e interrompe a exportação. O identificador da oferta vale dentro do CSV gerado.
 
+Para gerar os blocos de um lote de 2027.1, use:
+
+```bash
+python3 normalizar_disciplinas.py --blocos --modulo 2027.1 --secao-vazia --saida blocos_2027_1_lote.csv
+```
+
+Se houver agrupamentos sem regra ou cargas incompatíveis, o comando lista todas as ofertas que precisam ser revistas antes de criar o CSV.
+
 ## Desenvolvimento com Codex
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
