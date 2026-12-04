@@ -1,8 +1,29 @@
 # Escalonamento de horários docentes do IFRN
 
-Projeto de escalonamento para o Campus Ipanguaçu. A primeira ferramenta é um importador local de tabelas do SADHI.
+Projeto experimental de escalonamento para o Campus Ipanguaçu. O site reúne a metodologia, o tutorial e as grades publicadas. [Site do projeto no GitHub Pages](https://danielrluna.github.io/escalonamento-horarios-ifrn/)
 
-## Configuração na VM Ubuntu Desktop
+## Reprodução automatizada
+
+Na raiz do repositório, coloque uma cópia local autorizada de `capturas_sadhi.sqlite` com as disciplinas e as disponibilidades do período. Com o banco disponível, a reprodução dispensa login no SADHI e instalação do Chromium.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+TEMPO=120 bash reproduzir_experimento.sh 2027.1
+```
+
+O script ativa a `.venv`, normaliza as ofertas, gera blocos e encaixes, cruza as disponibilidades, executa o CP-SAT e gera `grade_semanal.html` na raiz. O módulo padrão é `2027.1` e o limite padrão de busca é de 60 segundos. Antes de rodar, preserve as saídas locais que queira guardar. O script remove os CSVs de saída do módulo e o HTML local antes de gerar novos arquivos. Para usar os filtros opcionais, execute `escalonar.py` diretamente, conforme as instruções abaixo.
+
+## Teste local do site
+
+```bash
+python3 -m http.server 8000 --bind 127.0.0.1 --directory docs
+```
+
+Abra [o site local](http://127.0.0.1:8000/) no navegador.
+
+## Coleta autenticada na VM Ubuntu Desktop
 
 Execute no diretório do projeto.
 
@@ -106,4 +127,4 @@ Selecione o módulo e a turma ou docente. A página mostra os encontros na seman
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
 
-A captura das tabelas vem primeiro. A normalização dos dados e a integração com o escalonador são etapas posteriores.
+Use dados sintéticos no desenvolvimento. Com capturas existentes, a normalização e o escalonamento podem ser executados sem repetir a coleta.

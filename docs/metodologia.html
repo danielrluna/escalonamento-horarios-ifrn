@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Metodologia · Horários IFRN</title>
+    <link rel="stylesheet" href="assets/site.css">
+    <script src="assets/site.js" defer></script>
+</head>
+<body>
+    <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+    <header class="site-header">
+        <div class="wrap header-inner">
+            <a class="brand" href="index.html"><span class="brand-mark">IFRN</span> Horários docentes</a>
+            <nav aria-label="Navegação principal">
+                <ul>
+                    <li><a href="index.html">Início</a></li>
+                    <li><a href="resultados.html">Resultados</a></li>
+                    <li><a href="metodologia.html" aria-current="page">Metodologia</a></li>
+                    <li><a href="tutorial.html">Tutorial</a></li>
+                    <li><a href="experimentos.html">Experimentos</a></li>
+                </ul>
+            </nav>
+        </div>
+    </header>
+    <main id="conteudo" tabindex="-1">
+<header class="page-intro">
+            <div class="wrap">
+                <h1>Metodologia</h1>
+                <p class="lede">Da captura das tabelas do SADHI à seleção dos horários com programação por restrições.</p>
+            </div>
+        </header>
+        <div class="wrap section stack">
+            <section class="card" id="pipeline">
+                <h2>Pipeline de dados</h2>
+                <p>A coleta é feita separadamente na VM do operador. O <code>importador_sadhi.py</code> usa o Playwright para ler tabelas após login manual e armazena as capturas confirmadas na tabela <code>capturas</code> do SQLite.</p>
+                <ol>
+                    <li><code>normalizar_disciplinas.py</code> extrai ofertas e, com <code>--blocos</code>, aplica os agrupamentos para gerar os encontros. Os CSVs mantêm docente, período de captura, seção e módulo.</li>
+                    <li><code>gerar_encaixes.py</code> enumera janelas de aulas no turno da oferta, de segunda a sexta. A grade tem seis horários diários de manhã, seis à tarde e quatro à noite. O script registra os minutos de intervalo atravessados.</li>
+                    <li><code>cruzar_disponibilidade.py</code> cruza cada aula do encaixe pelo docente, módulo, dia e faixa horária exata. Atribui contagens de aulas preferenciais, não preferenciais e sem informação. O SQLite é aberto em modo de leitura também na normalização.</li>
+                    <li><code>escalonar.py</code> seleciona os encaixes com CP-SAT e escreve a proposta em CSV. <code>visualizar_grade.py</code> converte a proposta em uma grade HTML navegável.</li>
+                </ol>
+                <a href="tutorial.html">Executar o pipeline</a>
+            </section>
+            <section class="card" id="modelo">
+                <h2>Modelo CP-SAT</h2>
+                <p>Cada bloco é identificado por módulo, oferta e número do bloco dentro da oferta. Há uma variável booleana <code>x</code> por encaixe candidato admitido, que vale 1 quando o horário é escolhido.</p>
+                <h3>Restrições obrigatórias</h3>
+                <ul>
+                    <li>Selecionar exatamente um encaixe por bloco.</li>
+                    <li>Em cada módulo, dia, turno e posição horária, ocupar cada turma e cada docente no máximo uma vez.</li>
+                    <li>Em ofertas com duas aulas geminadas e uma separada, impedir que um bloco unitário fique imediatamente antes ou depois de um bloco duplo da mesma oferta, no mesmo dia e turno.</li>
+                </ul>
+                <h3>Restrições flexíveis e filtros opcionais</h3>
+                <p>Por padrão, horários não preferenciais e sem informação são admitidos com penalidade. Encaixes que atravessam pausas no turno também são admitidos. Os minutos dessas pausas ficam registrados, mas não compõem a função objetivo.</p>
+                <ul>
+                    <li><code>--proibir-intervalos</code> exclui encaixes que atravessam pausas.</li>
+                    <li><code>--bloquear-nao-preferenciais</code> exclui encaixes com qualquer aula não preferencial ou sem informação.</li>
+                </ul>
+            </section>
+            <section class="card" id="objetivo">
+                <h2>Função objetivo implementada</h2>
+                <p>O solver minimiza a soma do seguinte termo para todos os encaixes admitidos, com <code>T</code> igual ao total de horas-aula dos blocos a alocar.</p>
+                <p><code>[(T + 1) × sem_informacao + nao_preferenciais] × x</code></p>
+                <p>O fator <code>T + 1</code> faz com que reduzir uma aula sem informação tenha precedência sobre qualquer redução de aulas não preferenciais. Entre grades com a mesma quantidade de aulas sem informação, o modelo prefere a grade com menos aulas não preferenciais.</p>
+                <p>O limite padrão de busca é de 60 segundos. Uma solução ótima tem a melhor pontuação comprovada. Uma solução viável satisfaz as restrições e pode ser retornada sem essa comprovação.</p>
+                <p class="notice">A versão atual ainda não modela salas, exceções de simultaneidade, prioridades por redução de carga, distância ou carga semestral, nem penalidade por mudança de bloco de dias entre semestres.</p>
+            </section>
+        </div>
+    </main>
+    <footer class="site-footer">
+        <div class="wrap footer-inner">
+            <span>Projeto experimental · IFRN Campus Ipanguaçu</span>
+            <a href="https://github.com/danielrluna/escalonamento-horarios-ifrn">Repositório no GitHub</a>
+        </div>
+    </footer>
+</body>
+</html>

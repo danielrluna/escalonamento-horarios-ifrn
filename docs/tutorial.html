@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tutorial · Horários IFRN</title>
+    <link rel="stylesheet" href="assets/site.css">
+    <script src="assets/site.js" defer></script>
+</head>
+<body>
+    <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+    <header class="site-header">
+        <div class="wrap header-inner">
+            <a class="brand" href="index.html"><span class="brand-mark">IFRN</span> Horários docentes</a>
+            <nav aria-label="Navegação principal">
+                <ul>
+                    <li><a href="index.html">Início</a></li>
+                    <li><a href="resultados.html">Resultados</a></li>
+                    <li><a href="metodologia.html">Metodologia</a></li>
+                    <li><a href="tutorial.html" aria-current="page">Tutorial</a></li>
+                    <li><a href="experimentos.html">Experimentos</a></li>
+                </ul>
+            </nav>
+        </div>
+    </header>
+    <main id="conteudo" tabindex="-1">
+<header class="page-intro">
+            <div class="wrap">
+                <h1>Tutorial de reprodução</h1>
+                <p class="lede">Prepare o ambiente e execute o pipeline a partir de um banco de capturas existente. Se precisar coletar dados, use o importador na VM do operador.</p>
+            </div>
+        </header>
+        <div class="wrap section stack">
+            <nav class="card" aria-label="Seções do tutorial">
+                <ul>
+                    <li><a href="#ambiente">Ambiente</a></li>
+                    <li><a href="#coleta">Coleta no SADHI</a></li>
+                    <li><a href="#automatico">Reprodução automatizada</a></li>
+                    <li><a href="#manual">Execução por etapa</a></li>
+                    <li><a href="#opcoes">Opções de busca</a></li>
+                    <li><a href="#erros">Erros comuns</a></li>
+                </ul>
+            </nav>
+            <section class="card" id="ambiente">
+                <h2>Preparar o ambiente</h2>
+                <p>No Ubuntu, instale <code>python3-venv</code> com <code>sudo apt install python3-venv</code> se a criação do ambiente virtual falhar. Execute os comandos abaixo no terminal.</p>
+                <pre data-copy><code>git clone https://github.com/danielrluna/escalonamento-horarios-ifrn.git
+cd escalonamento-horarios-ifrn
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt</code></pre>
+                <p>Reative a <code>.venv</code> ao abrir outro terminal para a execução manual.</p>
+            </section>
+            <section class="card" id="coleta">
+                <h2>Coletar dados no SADHI</h2>
+                <p>Esta etapa faz web scraping autenticado e é necessária para criar ou atualizar as capturas. Execute-a na VM do operador, com acesso ao SADHI e ambiente gráfico. Se você já tem o banco do experimento, <a href="#automatico">vá para a reprodução</a>.</p>
+                <pre data-copy><code>python -m playwright install --with-deps chromium
+python importador_sadhi.py</code></pre>
+                <ol>
+                    <li>Faça login manualmente na janela do Chromium aberta pelo importador.</li>
+                    <li>Para capturar disciplinas, abra a lista do período com links diretos <strong>Ver vínculos</strong> e digite <code>b</code> no terminal. Informe a coluna com o nome e o período, revise a lista e confirme a leitura. Revise o resumo e confirme a gravação das capturas novas.</li>
+                    <li>Para capturar disponibilidades, abra a lista de docentes do período com links <strong>Ver Disponibilidade</strong> e digite <code>v</code>. Informe a coluna e o período e confirme a leitura. Revise as pendências e confirme a gravação. O lote valida as 80 posições semanais e os rótulos preferenciais e não preferenciais.</li>
+                    <li>Para ler uma tabela já aberta, pressione Enter, selecione a tabela e informe docente, período, tipo <code>d</code> para disciplinas ou <code>h</code> para disponibilidade e seção. Confirme a gravação ou a substituição após revisar. Para a disponibilidade usada no cruzamento, deixe a seção vazia.</li>
+                    <li>Digite <code>q</code> para encerrar. O SQLite <code>capturas_sadhi.sqlite</code> fica no diretório em que o importador foi executado. A tabela <code>capturas</code> guarda os dados por docente, período, tipo e seção. O lote usa seção vazia e pula capturas já existentes.</li>
+                </ol>
+                <p>Os lotes percorrem apenas os links da lista aberta. Em listas paginadas, repita a operação em cada página. Use a seção vazia para uma tabela única, como nos lotes.</p>
+            </section>
+            <section class="card" id="automatico">
+                <h2>Reproduzir a partir do SQLite</h2>
+                <p>Coloque uma cópia local autorizada de <code>capturas_sadhi.sqlite</code> com disciplinas e disponibilidades do período na raiz do repositório. Mantenha o banco e as saídas com dados reais fora do Git. A reprodução lê o banco e usa o pacote Python do Playwright, sem abrir o SADHI ou precisar do Chromium instalado.</p>
+                <p>O script ativa a <code>.venv</code> e executa as seis etapas. O argumento do módulo é opcional e assume <code>2027.1</code>. <code>TEMPO</code> define o limite de busca do CP-SAT em segundos inteiros positivos e assume <code>60</code>.</p>
+                <pre data-copy><code>TEMPO=120 bash reproduzir_experimento.sh 2027.1</code></pre>
+                <p class="notice">Antes de executar, preserve qualquer saída anterior que queira manter. O script remove os CSVs de saída do módulo e <code>grade_semanal.html</code> da raiz antes de gerar novos arquivos.</p>
+                <p>Ao concluir, abra <code>grade_semanal.html</code> no navegador. Para comparar rodadas, registre a versão do código, a cópia do banco, o módulo, o tempo, os filtros e o status informado pelo solver. Uma execução com outra captura pode produzir outra grade.</p>
+            </section>
+            <section class="card" id="manual">
+                <h2>Executar por etapa</h2>
+                <p>Os comandos abaixo assumem a <code>.venv</code> ativa e o banco na raiz. As saídas ficam em uma pasta local exclusiva para a rodada. Para ler um banco em outro lugar, informe <code>--banco</code> em <code>normalizar_disciplinas.py</code> e <code>cruzar_disponibilidade.py</code>.</p>
+                <pre data-copy><code>mkdir -p dados
+saida=$(mktemp -d dados/reproducao-2027-1.XXXXXX)
+
+# Extrair uma linha por oferta do módulo a partir das capturas com seção vazia.
+python normalizar_disciplinas.py --modulo 2027.1 --secao-vazia --saida "$saida/disciplinas.csv"
+
+# Aplicar os agrupamentos e gerar uma linha por bloco.
+python normalizar_disciplinas.py --blocos --modulo 2027.1 --secao-vazia --saida "$saida/blocos.csv"
+
+# Enumerar janelas possíveis dentro do turno de cada oferta.
+python gerar_encaixes.py "$saida/blocos.csv" --saida "$saida/encaixes.csv"
+
+# Acrescentar as contagens de disponibilidade aos candidatos.
+python cruzar_disponibilidade.py "$saida/encaixes.csv" --saida "$saida/disponibilidade.csv"
+
+# Escolher um encaixe por bloco dentro do limite de busca.
+python escalonar.py "$saida/disponibilidade.csv" --tempo 60 --saida "$saida/proposta.csv"
+
+# Gerar a grade interativa.
+python visualizar_grade.py "$saida/proposta.csv" --saida "$saida/grade.html"</code></pre>
+                <p>Abra o HTML da rodada no navegador e selecione o módulo, a visão por turma ou docente e o recurso desejado. O botão de impressão permite salvar a vista atual em PDF.</p>
+            </section>
+            <section class="card" id="opcoes">
+                <h2>Configurar a busca e as restrições opcionais</h2>
+                <ul>
+                    <li><code>--tempo</code> limita a busca do solver em segundos inteiros positivos. O tempo total do pipeline inclui também as demais etapas.</li>
+                    <li><code>--proibir-intervalos</code> mantém apenas encaixes que não atravessam pausas dentro do turno.</li>
+                    <li><code>--bloquear-nao-preferenciais</code> exige informação de disponibilidade e marcação preferencial em todas as aulas do encaixe.</li>
+                </ul>
+                <p>O script automatizado lê <code>TEMPO</code>. Para testar um ou os dois filtros, execute o escalonador diretamente. O exemplo usa a variável <code>saida</code> da rodada manual.</p>
+                <pre data-copy><code>python escalonar.py "$saida/disponibilidade.csv" --tempo 120 \
+    --proibir-intervalos --bloquear-nao-preferenciais \
+    --saida "$saida/proposta-restrita.csv"
+python visualizar_grade.py "$saida/proposta-restrita.csv" --saida "$saida/grade-restrita.html"</code></pre>
+            </section>
+            <section class="card" id="erros">
+                <h2>Resolver erros comuns</h2>
+                <details>
+                    <summary>Ambiente virtual, pacote ou Chromium ausente</summary>
+                    <p>Confirme que a <code>.venv</code> foi criada na raiz e instale as dependências nela. Se o importador reclamar que o executável do Chromium não existe, rode novamente a instalação do Playwright para Chromium na VM.</p>
+                </details>
+                <details>
+                    <summary>Tabela ilegível ou lote sem links diretos</summary>
+                    <p>Confira a sessão, abra o relatório e aguarde o carregamento. Use <code>i</code> para inspecionar a navegação de vínculos. Se o SADHI usa um botão em vez de um link direto, abra o relatório e use a captura manual. Confira a grade inteira e os rótulos se a disponibilidade aparecer como pendência.</p>
+                </details>
+                <details>
+                    <summary>Banco ausente, sem ofertas ou sem disponibilidade</summary>
+                    <p>Confira o nome e a localização do banco, o módulo das ofertas e os períodos informados na coleta. O filtro <code>--secao-vazia</code> exclui disciplinas com seção preenchida e o cruzamento usa somente disponibilidades com seção vazia. Se houver contagens sem informação, verifique também o nome do docente e a correspondência exata das faixas.</p>
+                </details>
+                <details>
+                    <summary>Agrupamento sem regra ou carga incompatível</summary>
+                    <p>Revise a lista de ofertas apontada pelo normalizador e compare a carga e o agrupamento com o relatório de origem. Se a captura precisar de correção, use o importador com confirmação do operador.</p>
+                </details>
+                <details>
+                    <summary>Bloco sem encaixe ou restrições incompatíveis</summary>
+                    <p>Revise o turno, a disponibilidade e os filtros. Se o cenário permitir, teste cada filtro separadamente para identificar a restrição que elimina os encaixes. Aumente <code>--tempo</code> ou <code>TEMPO</code> quando o solver encerrar a busca sem encontrar grade dentro do limite.</p>
+                </details>
+                <details>
+                    <summary>Arquivo de saída já existe</summary>
+                    <p>Na execução manual, escolha outro caminho com <code>--saida</code> ou crie uma nova pasta de rodada. A execução automatizada recria os arquivos de saída padrão.</p>
+                </details>
+            </section>
+        </div>
+    </main>
+    <footer class="site-footer">
+        <div class="wrap footer-inner">
+            <span>Projeto experimental · IFRN Campus Ipanguaçu</span>
+            <a href="https://github.com/danielrluna/escalonamento-horarios-ifrn">Repositório no GitHub</a>
+        </div>
+    </footer>
+</body>
+</html>
