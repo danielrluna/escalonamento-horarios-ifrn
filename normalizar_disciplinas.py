@@ -73,7 +73,10 @@ def blocos_da_oferta(oferta, id_oferta):
     contexto = f"{docente}, {disciplina}, {turma}, módulo {modulo}"
     chave = " ".join(agrupamento.casefold().split())
     padrao = BLOCOS_POR_AGRUPAMENTO.get(chave)
-    if carga == 2 and chave == "quatro aulas geminadas":
+    if carga == 2 and chave in (
+        "quatro aulas geminadas",
+        "duas aulas geminadas e uma separada",
+    ):
         padrao = (2,)
     if padrao is None:
         raise ValueError(f"{contexto}: agrupamento sem regra cadastrada: {agrupamento!r}.")
