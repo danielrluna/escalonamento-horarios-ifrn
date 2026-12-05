@@ -195,6 +195,55 @@ def registros_genericos(pacote, docentes):
             yield d
 
 
+def detalhe_semestres(serie, semestres, cargas, conferidos, apurados, sem_aulas, origem, grades):
+    por_semestre = {s["semestre"]: s for s in serie}
+    detalhes = []
+    for semestre in semestres:
+        s = por_semestre.get(semestre, {})
+        carga = cargas.get(semestre)
+        medido = apurados.get(semestre)
+        grade = grades.get(semestre, {})
+        captura_sem_aulas = None
+        if medido:
+            situacao, motivo = "apurado", "Identidade e atuação confirmadas e esquema apurável."
+        elif carga is not None:
+            situacao = "aulas_sem_apuracao"
+            if not s.get("atuacao"):
+                motivo = "A atuação no semestre ainda não está confirmada."
+            elif semestre not in conferidos:
+                motivo = "As atribuições conhecidas ainda não estão integralmente conferidas."
+            elif s.get("status_esquema") == "conflitante":
+                motivo = "O esquema registrado é incompatível com os dias observados."
+            elif s.get("status_esquema") == "candidato":
+                motivo = "O esquema semanal ainda é candidato."
+            elif s.get("esquema") not in ESQUEMAS:
+                motivo = "O esquema semanal não tem regra de apuração aplicável."
+            else:
+                motivo = "As faixas não estão verificadas ou apresentam sobreposições."
+        elif semestre in origem:
+            situacao, motivo = "dados_insuficientes", "Há atribuições de origem sem autoria confirmada na visão corrigida."
+        elif semestre in sem_aulas:
+            captura_sem_aulas = sem_aulas[semestre]
+            situacao, motivo, carga = "sem_aulas", "Relatório docente identificado registra ausência de aulas.", 0
+        elif s.get("situacao_cadastral") in FORA_VINCULO:
+            situacao, motivo = "fora_atuacao", "O cadastro registra ausência de atuação no semestre."
+        else:
+            situacao = "dados_insuficientes"
+            motivo = ("Atuação confirmada, mas a presença ou ausência de aulas não pôde ser verificada."
+                      if s.get("atuacao") else "Sem confirmação de atuação ou de aulas neste semestre.")
+        criticos = medido["criticos"] if medido else None
+        detalhes.append(dict(
+            semestre=semestre, atuacao=bool(s.get("atuacao")), situacao=situacao, motivo=motivo,
+            esquema=s.get("esquema") or grade.get("esquema"),
+            status_esquema=s.get("status_esquema") or grade.get("status_esquema"),
+            candidatos=s.get("esquemas_candidatos") or grade.get("esquemas_candidatos", []),
+            carga_conhecida=carga, carga_apurada=medido["carga_validada"] if medido else None,
+            criticos=criticos, criticos_total=sum(criticos.values()) if criticos is not None else None,
+            captura_sem_aulas=captura_sem_aulas,
+        ))
+    return detalhes
+
+
 def diagnosticar(pacote, docentes, alvo):
     por_id = {d["id"]: d for d in docentes}
     por_nome = defaultdict(list)
@@ -207,9 +256,14 @@ def diagnosticar(pacote, docentes, alvo):
             por_sadhi[d["id_sadhi"]].append(d)
     historico, antes_identificacao, identificadas = defaultdict(set), defaultdict(set), defaultdict(set)
     temporais_por_semestre = defaultdict(set)
+    conhecidas_por_docente = defaultdict(lambda: defaultdict(set))
     periodos_pendentes, identidades_pendentes = defaultdict(set), defaultdict(set)
     genericas = desconhecidas = identificadas_atr = validadas_atr = 0
     limite = indice_semestre(alvo) if alvo else None
+    semestres = [s for s in pacote["semestres"] if limite is not None and indice_semestre(s) < limite]
+    sem_aulas_por_id = defaultdict(dict)
+    for registro in pacote.get("sem_aulas_verificados", []):
+        sem_aulas_por_id[registro["id_docente"]][registro["semestre"]] = registro["captura_id"]
     pendencias_autoria = []
     temporais_pendentes = 0
     destinos_correcao = {r["id"]: r["docente_corrigido"] for r in pacote["cadastro"]["correcoes"]}
@@ -256,6 +310,8 @@ def diagnosticar(pacote, docentes, alvo):
                 periodos_pendentes[d["id"]].add(a["semestre"])
         ocupacao = (a["semestre"], a["dia"], a["inicio"], a["fim"])
         antes_identificacao[d["id"] if d else "rotulo:" + nome].add(ocupacao)
+        if d:
+            conhecidas_por_docente[d["id"]][a["semestre"]].add(ocupacao)
         if identidade and d:
             identificadas[d["id"]].add(ocupacao)
             if a["estado_temporal"] == "validada":
@@ -267,16 +323,23 @@ def diagnosticar(pacote, docentes, alvo):
     temporais = Counter()
     for (chave, _), faixas in temporais_por_semestre.items():
         temporais[chave] += len(faixas)
+    grades_docentes = defaultdict(dict)
+    for g in pacote["grades"]:
+        possiveis = por_nome[chave_nome(g["docente"])]
+        perfil = por_id.get(g["id_cadastro"]) or (possiveis[0] if len(possiveis) == 1 else None)
+        if perfil and not g["generico"]:
+            grades_docentes[perfil["id"]][g["semestre"]] = g
+
     aptas, apuradas = {}, {}
     linhas = []
     for d in docentes:
         chave = d["id"]
-        serie = [s for s in indicadores.get(chave, {}).get("serie", [])
-                 if limite is not None and indice_semestre(s["semestre"]) < limite]
+        serie = [s for s in indicadores.get(chave, {}).get("serie", []) if s["semestre"] in semestres]
+        cargas = {s: len(faixas) for s, faixas in conhecidas_por_docente[chave].items()}
         ativos = sum(s["atuacao"] for s in serie)
         vistos = [s for s in serie if s["carga_validada"] is not None]
         conferidos = [s for s in vistos if
-                       s["carga_validada"] == len(temporais_por_semestre[chave, s["semestre"]])]
+                       s["carga_validada"] == len(temporais_por_semestre[chave, s["semestre"]]) == cargas.get(s["semestre"])]
         esquemas = [s for s in conferidos if s["esquema"] in ESQUEMAS
                     and s["status_esquema"] != "conflitante"]
         medidos = [s for s in esquemas if s["criticos"] is not None]
@@ -288,7 +351,16 @@ def diagnosticar(pacote, docentes, alvo):
             continue
         categorias = {k: sum(s["criticos"][k] for s in medidos) for k in CAMPOS_TOTAIS} if chave in apuradas else {}
         total = sum(categorias.values()) if categorias else None
-        medidos_semestres = {s["semestre"] for s in medidos}
+        medidos_por_semestre = {s["semestre"]: s for s in medidos}
+        ids_confirmados = d["identidade_docente"]["ids"] if d["identidade_docente"]["situacao"] == "confirmada" else []
+        sem_aulas = sem_aulas_por_id[ids_confirmados[0]] if len(ids_confirmados) == 1 else {}
+        detalhes = detalhe_semestres(
+            serie, semestres, cargas, {s["semestre"] for s in conferidos}, medidos_por_semestre,
+            sem_aulas, historico[chave] - cargas.keys(), grades_docentes[chave]
+        )
+        semestres_sem_aulas = sum(s["situacao"] == "sem_aulas" for s in detalhes)
+        carga_historica = sum(cargas.values()) if cargas or semestres_sem_aulas else None
+        carga_apurada = apuradas.get(chave, 0)
         pendencias = []
         if not historico[chave]:
             situacao = "Docente sem histórico anterior"
@@ -304,7 +376,7 @@ def diagnosticar(pacote, docentes, alvo):
             if total is None and not pendencias:
                 pendencias.append("periodos")
             if total is not None:
-                situacao = ("Histórico parcialmente apurável" if pendencias or historico[chave] - medidos_semestres
+                situacao = ("Histórico parcialmente apurável" if pendencias or historico[chave] - medidos_por_semestre.keys()
                             else "Histórico apurado sem horários críticos" if total == 0
                             else "Histórico apurado")
             else:
@@ -315,13 +387,19 @@ def diagnosticar(pacote, docentes, alvo):
                     "diagnostico": "Horários críticos sem apuração",
                 }[pendencias[0]]
         linhas.append(dict(
-            id=chave, nome=d["nome"], ativos=ativos if ativos else None, apurados=len(medidos) if categorias else None,
+            id=chave, nome=d["nome"], ativos=ativos, com_aulas=len(cargas), apurados=len(medidos),
+            sem_aulas=semestres_sem_aulas,
+            dados_insuficientes=sum(s["situacao"] == "dados_insuficientes" for s in detalhes),
+            ativos_aulas_nao_verificadas=sum(s["atuacao"] and s["situacao"] == "dados_insuficientes" for s in detalhes),
+            ch_historica=carga_historica, ch_apurada=carga_apurada, detalhes_semestres=detalhes,
             historico=len(historico[chave]), validados=len(vistos), esquemas=len(esquemas),
             status_esquemas=dict(Counter(s["status_esquema"] for s in vistos)),
             **{k: categorias.get(k) for k in CAMPOS_TOTAIS},
-            criticos_total=total, media_criticos=total / len(medidos) if total is not None else None,
-            pct_carga_em_criticos=percentual(total, apuradas[chave]) if total is not None else None,
-            cobertura_pct=percentual(len(conferidos), ativos),
+            criticos_total=total, origem_preferencia_critica="desconhecida" if total else None,
+            media_criticos=total / len(medidos) if total is not None else None,
+            pct_carga_em_criticos=percentual(total, carga_apurada) if total is not None else None,
+            cobertura_semestres_pct=percentual(len(medidos), len(cargas)),
+            cobertura_carga_pct=percentual(carga_apurada, carga_historica),
             pendencia=situacao, acoes=pendencias,
         ))
     etapas = [

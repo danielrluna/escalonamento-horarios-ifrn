@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from avaliar_grade import horarios_diarios, percentual
-from avaliar_historico import ROTULOS, mapa_horarios, sumarizar
+from avaliar_historico import mapa_horarios, sumarizar
 from grade_coletiva import DIAS, TURNOS
 from historico_docentes import BANCO_HISTORICO, conectar, indice_semestre, limites_faixa, texto
 
@@ -158,11 +158,9 @@ def codigo_critico(aula, esquema):
 def criticos(aulas, esquema):
     if esquema not in ESQUEMAS:
         return None
-    marcadas = [(a, a["categoria_critica"]) for a in aulas if a["categoria_critica"]]
-    categorias = Counter(c for _, c in marcadas)
-    situacoes = Counter(ROTULOS[a["classificacao"]] for a, _ in marcadas)
-    return dict(total=len(marcadas), **{k: categorias[k] for k in POSICOES_CRITICAS},
-                **{chave: situacoes[chave] for chave in ROTULOS.values()})
+    categorias = Counter(a["categoria_critica"] for a in aulas if a["categoria_critica"])
+    total = categorias.total()
+    return dict(total=total, origem_desconhecida=total, **{k: categorias[k] for k in POSICOES_CRITICAS})
 
 
 def ler_esquemas(caminho):
@@ -293,7 +291,6 @@ def resumo(resultados):
     aulas_criticas = [a for a in aulas if a["categoria_critica"]]
     com_esquema = [r for r in validos if r["metricas"]["criticos"] is not None]
     totais_criticos = Counter(a["categoria_critica"] for a in aulas_criticas)
-    situacoes_criticas = Counter(ROTULOS[a["classificacao"]] for a in aulas_criticas)
     metr = sumarizar(aulas, None)
     horas_com_esquema = sum(len(r["aulas"]) for r in com_esquema)
     metr["aulas_criticas"] = len(aulas_criticas) if com_esquema else None
@@ -314,8 +311,8 @@ def resumo(resultados):
         cobertura_grade_pct=percentual(len(validos), len(resultados)),
         metricas=metr,
         criticos=dict(
-            total=len(aulas_criticas), **{k: totais_criticos[k] for k in POSICOES_CRITICAS},
-            **{k: situacoes_criticas[k] for k in ROTULOS.values()},
+            total=len(aulas_criticas), origem_desconhecida=len(aulas_criticas),
+            **{k: totais_criticos[k] for k in POSICOES_CRITICAS},
         ) if com_esquema else None,
     )
 

@@ -306,7 +306,12 @@ def comparar_legado(banco, periodos, aulas, grades, turmas, esquemas):
         carga_oficial_importada=oficial["alocadas"] if oficial and oficial["status"] == "validada" else None,
         distribuicao_docente=dict(sorted(distribuicao.items())),
     ))
-    return comparacoes
+    sem_aulas_verificados = [
+        {k: g[k] for k in ("semestre", "id_docente", "captura_id")}
+        for g in grade_antiga if g["estado"] == "sem_aulas" and g["status_validacao"] == "validada"
+        and g["identidade"] == "confirmado" and g["id_docente"]
+    ]
+    return comparacoes, sem_aulas_verificados
 
 
 def dados_oficiais(banco, periodos, esquemas, extracoes, cadastro):
@@ -330,7 +335,7 @@ def dados_oficiais(banco, periodos, esquemas, extracoes, cadastro):
     ]
     problemas.extend(identidade)
     problemas.extend(inspecionar_turmas(aulas))
-    comparacoes = comparar_legado(banco, periodos, originais, grades_originais, turmas, esquemas)
+    comparacoes, sem_aulas_verificados = comparar_legado(banco, periodos, originais, grades_originais, turmas, esquemas)
     horarios = defaultdict(dict)
     for a in aulas:
         chave = a["posicao"], a["inicio"], a["fim"]
@@ -359,6 +364,7 @@ def dados_oficiais(banco, periodos, esquemas, extracoes, cadastro):
         rotulos_esquemas=ROTULOS_ESQUEMAS, nomes_professores=nomes_professores,
         original=dict(aulas=originais, grades=grades_originais, evolucao=dict(evolucao(periodos, grades_originais))),
         cadastro=cadastro, indicadores_temporais=indicadores, auditoria_temporal=temporal,
+        sem_aulas_verificados=sem_aulas_verificados,
         pendencias_cadastro=pendencias_cadastro,
         turmas_oficiais=turmas, horarios={s: list(f.values()) for s, f in horarios.items()},
         evolucao=dict(evolucao(periodos, grades)), controle=acompanhamento,

@@ -39,7 +39,8 @@
   .tabela-acervo td:not(:first-child) {min-width:9rem}
   details > summary {cursor:pointer;font-weight:650}
   .filtro-ranking {width:100%;min-width:5rem}
-  #ranking table {min-width:68rem}
+  #ranking > .scroll > table {min-width:64rem}
+  .ranking-detalhe td {background:#f4f7f5}
 
   [role=tab][aria-selected=true] {background:var(--green);color:white}
   .validacao-abas {border-bottom:1px solid var(--line);padding-bottom:.5rem}
@@ -84,7 +85,14 @@
 <button class="acao" type="submit">Prévia da elegibilidade</button>
 </div></form></details>
 <section class="card"><h3>Ranking de horários críticos</h3>
-<p>O ranking usa as aulas apuráveis antes do semestre-alvo. O total pode ser zero e a cobertura pode ser parcial.</p>
+<p>O ranking usa horários efetivamente ocupados antes do semestre-alvo. Abra o nome do docente para conferir as aulas por semestre e os denominadores. A origem da preferência histórica é desconhecida.</p>
+<details><summary>Como interpretar o ranking</summary>
+<ul>
+<li><strong>Atuação</strong> conta semestres de atuação confirmada. <strong>Com aulas</strong> conta semestres com aulas associadas ao docente no acervo corrigido.</li>
+<li><strong>Apurados</strong> conta semestres cujas aulas puderam ser avaliadas quanto aos horários críticos. A <strong>CH apurada</strong> inclui todas as aulas desses semestres.</li>
+<li><strong>CH crítica (%)</strong> usa a CH apurada como denominador. As coberturas usam os semestres com aulas e a CH histórica conhecida, respectivamente.</li>
+<li>Semestres comprovadamente sem aulas e períodos sem informação verificável aparecem nos detalhes. O traço indica ausência de apuração.</li>
+</ul></details>
 <div id="ranking"></div></section>
 <section class="card"><h3>Situações do histórico docente</h3><div id="ranking-insuficientes"></div></section>
 </section>

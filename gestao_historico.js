@@ -460,19 +460,29 @@ const classesDoc = {real:"Docente real",historico:"Docente histórico",generico:
   provisorio:"Identidade provisória",desconhecida:"Autoria desconhecida"};
 let alvo = sessionStorage.getItem("semestre-alvo-ifrn");
 const rankingCols = [
-  ["nome","Nome"],["ativos","Semestres ativos"],["apurados","Semestres apurados"],
-  ["chegada_antecipada","Chegadas antecipadas"],["saida_tardia","Saídas tardias"],["saida_noturna","Saídas noturnas"],
-  ["criticos_total","Total crítico"],["media_criticos","Média por semestre"],
-  ["pct_carga_em_criticos","Carga em horários críticos (%)"],["cobertura_pct","Cobertura histórica (%)"]
+  ["nome","Docente","Abra os detalhes para ver cada semestre e os cálculos."],
+  ["ativos","Atuação","Semestres de atuação confirmada."],
+  ["com_aulas","Com aulas","Semestres com pelo menos uma faixa de aula associada na visão corrigida."],
+  ["apurados","Apurados","Semestres cujas aulas têm identidade e atuação confirmadas e horários críticos apuráveis."],
+  ["criticos_total","CH crítica","Horas-aula em posições críticas, independentemente da preferência original."],
+  ["ch_apurada","CH apurada","Todas as horas-aula dos semestres apurados, incluindo as regulares."],
+  ["pct_carga_em_criticos","CH crítica (%)","CH crítica dividida pela CH apurada."],
+  ["cobertura_semestres_pct","Cobertura por semestre (%)","Semestres apurados divididos pelos semestres com aulas."],
+  ["cobertura_carga_pct","Cobertura por CH (%)","CH apurada dividida pela CH histórica total conhecida."]
 ];
+const rankingAbertos = new Set();
 let colunaRanking = "criticos_total", ordemRanking = -1;
 
 function montarRanking() {
-  const cabecalho = rankingCols.map(([k,nome]) => botao(nome, () => {
-    ordemRanking = colunaRanking === k ? -ordemRanking : 1;
-    colunaRanking = k;
-    mostrarRanking();
-  }));
+  const cabecalho = rankingCols.map(([k,nome,ajuda]) => {
+    const controle = botao(nome,()=>{
+      ordemRanking = colunaRanking === k ? -ordemRanking : 1;
+      colunaRanking = k;
+      mostrarRanking();
+    });
+    controle.title = ajuda;
+    return controle;
+  });
   $("ranking").replaceChildren(tabela(cabecalho,[]));
   const linha = $("ranking").querySelector("thead").insertRow();
   for (const [k,nome] of rankingCols) {
@@ -484,6 +494,31 @@ function montarRanking() {
     campo.addEventListener("input",mostrarRanking);
     linha.insertCell().append(campo);
   }
+}
+function detalheRanking(r) {
+  const bloco = no("div");
+  bloco.className = "stack";
+  const esquemas = Object.fromEntries(dados.opcoes_esquema);
+  const categorias = ["chegada_antecipada","saida_tardia","saida_noturna"];
+  const status = {apurado:"Apurado",aulas_sem_apuracao:"Com aulas, sem apuração",sem_aulas:"Ausência de aulas comprovada",
+    fora_atuacao:"Sem atuação registrada",dados_insuficientes:"Dados insuficientes"};
+  bloco.append(no("p",fmt(r.ativos)+" semestres com atuação confirmada · "+fmt(r.sem_aulas)+
+    " comprovadamente sem aulas · "+fmt(r.ativos_aulas_nao_verificadas)+" com atuação confirmada e aulas não verificadas."));
+  bloco.append(tabela(["Semestre","Atuação confirmada","Esquema","CH conhecida","CH apurada",
+    "Chegada antecipada","Saída tardia","Saída noturna","CH crítica","Situação e motivo"],
+    r.detalhes_semestres.map(s=>{
+      const esquema = s.candidatos.length > 1 || s.status_esquema === "candidato" ?
+        s.candidatos.map(k=>esquemas[k]).join(" / ") : esquemas[s.esquema];
+      return [s.semestre,s.atuacao?"Sim":"—",esquema,s.carga_conhecida,s.carga_apurada,
+        ...categorias.map(k=>s.criticos?.[k]),s.criticos_total,status[s.situacao]+" · "+s.motivo];
+    })));
+  bloco.append(tabela(["Indicador","Numerador","Denominador","Resultado"],[
+    ["Média de críticos por semestre apurado",r.criticos_total,r.apurados,r.media_criticos],
+    ["CH crítica (%)",r.criticos_total,r.ch_apurada,r.pct_carga_em_criticos == null ? null : fmt(r.pct_carga_em_criticos)+"%"],
+    ["Cobertura por semestre (%)",r.apurados,r.com_aulas,r.cobertura_semestres_pct == null ? null : fmt(r.cobertura_semestres_pct)+"%"],
+    ["Cobertura por CH (%)",r.ch_apurada,r.ch_historica,r.cobertura_carga_pct == null ? null : fmt(r.cobertura_carga_pct)+"%"],
+  ]));
+  return bloco;
 }
 function mostrarRanking() {
   if (!$("ranking").querySelector("table")) montarRanking();
@@ -502,7 +537,31 @@ function mostrarRanking() {
   });
   for (const r of linhas) {
     const tr = corpo.insertRow();
-    for (const [k] of rankingCols) tr.insertCell().textContent = fmt(r[k]);
+    const id = "ranking-detalhe-"+r.id;
+    const expandir = botao(r.nome,()=>{
+      if (rankingAbertos.has(r.id)) {
+        rankingAbertos.delete(r.id);
+        $(id).remove();
+      } else {
+        rankingAbertos.add(r.id);
+        mostrarDetalhe();
+      }
+      expandir.setAttribute("aria-expanded",String(rankingAbertos.has(r.id)));
+    });
+    expandir.setAttribute("aria-expanded",String(rankingAbertos.has(r.id)));
+    expandir.setAttribute("aria-controls",id);
+    tr.insertCell().append(expandir);
+    for (const [k] of rankingCols.slice(1)) tr.insertCell().textContent = fmt(r[k]);
+    function mostrarDetalhe() {
+      const detalhe = no("tr");
+      detalhe.id = id;
+      detalhe.className = "ranking-detalhe";
+      const td = detalhe.insertCell();
+      td.colSpan = rankingCols.length;
+      td.append(detalheRanking(r));
+      tr.after(detalhe);
+    }
+    if (rankingAbertos.has(r.id)) mostrarDetalhe();
   }
   if (!linhas.length) {
     const td = corpo.insertRow().insertCell();
@@ -1031,6 +1090,11 @@ function mostrarPainel() {
         links.append(botao(acoes[etapa],()=>etapa === "diagnostico" ? abrirDiagnostico(r.nome) : abrirValidacao(etapa,r.nome)));
       }
       if (!r.acoes.length && !r.historico) links.append(no("span","Sem registros na janela do acervo"));
+      if (r.criticos_total == null) {
+        const detalhe = no("details");
+        detalhe.append(no("summary","Ver semestres e cobertura"),detalheRanking(r));
+        links.append(detalhe);
+      }
       return [r.nome,r.pendencia,r.apurados,r.criticos_total,links];
     })) : no("p","Nenhuma pendência ou resultado zero para exibir."));
   $("metricas-tecnicas").replaceChildren(tabela(["Indicador","Contagem","Percentual","Cálculo","Interpretação"],

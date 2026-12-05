@@ -60,6 +60,18 @@
                     </tbody>
                 </table>
                 <p>O cálculo conta as posições efetivamente ocupadas no bloco daquele docente e semestre. A mesma faixa compartilhada entre turmas conta uma vez. Inferências inequívocas entram automaticamente na apuração após a confirmação de identidade e atuação. Uma correção manual se aplica a um único docente e semestre, tem precedência sobre a inferência e fica registrada com sua fonte na auditoria. As revisões anteriores preservam as classificações e fontes já registradas. Candidatos, outros esquemas, casos indefinidos e classificações incompatíveis ficam sem apuração. Zero indica que nenhuma posição crítica estava ocupada em um esquema apurável.</p>
+                <h3>Ocupação crítica e imposição crítica</h3>
+                <p>A ocupação crítica é a atribuição efetiva de uma aula a uma posição crítica. A imposição crítica exige evidência de que essa posição não era preferencial na disponibilidade originalmente declarada pelo docente. Uma ocupação originalmente preferencial conta na carga crítica histórica e fica dispensada da futura penalização específica por imposição. Indisponibilidades absolutas explicitamente identificadas permanecem restrições rígidas na futura modelagem.</p>
+                <p>As disponibilidades originais até 2027.1 não estão acessíveis e as versões arquivadas podem ter sido alteradas pela comissão. A origem das preferências críticas desses semestres fica desconhecida. As posições críticas ocupadas continuam na contagem histórica, com origem desconhecida separada das categorias voluntária e imposta. A primeira coleta da disponibilidade original está prevista para 2027.2.</p>
+                <h3>Carga e cobertura no ranking</h3>
+                <p>Semestres com aulas contam atribuições associadas ao docente na visão corrigida. Semestres apurados exigem identidade e atuação confirmadas, atribuições conferidas e um esquema apurável. A CH apurada inclui todas as faixas desses semestres. A CH histórica conhecida inclui também as faixas associadas nos semestres sem apuração. Uma faixa compartilhada entre turmas conta uma vez por docente.</p>
+                <ul>
+                    <li>Média de horários críticos = CH crítica total ÷ semestres apurados.</li>
+                    <li>CH crítica (%) = CH crítica total ÷ CH apurada × 100.</li>
+                    <li>Cobertura por semestre (%) = semestres apurados ÷ semestres com aulas × 100.</li>
+                    <li>Cobertura por carga (%) = CH apurada ÷ CH histórica conhecida × 100.</li>
+                </ul>
+                <p>Atuação confirmada, ausência comprovada de aulas e falta de informação são situações distintas. Semestres comprovadamente sem aulas ficam fora do denominador de cobertura. Quando não se consegue verificar a presença ou a ausência de aulas, o período é sinalizado como insuficiente, sem assumir carga zero.</p>
             </section>
             <section class="card" id="modelo">
                 <h2>Modelo CP-SAT</h2>

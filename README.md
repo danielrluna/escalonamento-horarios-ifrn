@@ -190,7 +190,7 @@ Abra [a aplicação local](http://127.0.0.1:8765/). O Flask escuta apenas em `12
 
 As grades antigas do SADHI podem exibir retroativamente o nome de quem substituiu um docente. O cadastro mantém ID interno, ID SADHI confirmado quando disponível, nome, aliases exatos, limites de vínculo, situação funcional, substituições, períodos de atuação e evidências. O campo `criterios_prioridade` reserva espaço para dados futuros.
 
-Os limites de ingresso e saída são inclusivos, e saída significa o último semestre ativo. As contagens individuais usam apenas períodos de atuação explicitamente confirmados por evidência. Um vínculo aberto precisa ser informado no cadastro e não decorre automaticamente de uma data de ingresso. Grades sem esquema conhecido ou sem atribuições validadas ficam sem contagem crítica. A média usa somente semestres ativos, validados e apuráveis. O percentual de carga crítica usa somente a carga validada com esquema apurável. A cobertura histórica divide os semestres com atribuições validadas pelos semestres de atuação confirmada na janela.
+Os limites de ingresso e saída são inclusivos, e saída significa o último semestre ativo. As contagens individuais usam apenas períodos de atuação explicitamente confirmados por evidência. Um vínculo aberto precisa ser informado no cadastro e não decorre automaticamente de uma data de ingresso. Grades sem esquema conhecido ou sem atribuições validadas ficam sem contagem crítica. A média usa somente semestres ativos, validados e apuráveis. O percentual de carga crítica usa a carga total dos semestres apurados. A conferência temporal apresentada no histórico individual compara os semestres com atribuições validadas aos semestres de atuação confirmada. As duas coberturas de apuração do ranking têm denominadores próprios.
 
 No **Cadastro e validação em lote**, filtre por nome, situação ou semestre, marque os docentes desejados e faça a prévia. A ação **Preencher 2023.1** prepara a confirmação daquele semestre, preservando a data de ingresso. A data mais antiga observada no SADHI continua sendo exibida separadamente. A edição individual é feita na própria tabela.
 
@@ -211,6 +211,19 @@ Clique em **Aulas com autoria pendente de confirmação** para abrir as mesmas p
 Siga a ação do grupo. Quando as aulas já têm uma transferência aplicada e a atuação do destino está confirmada, revise a identidade do cadastro de destino uma vez para resolver todas as aulas associadas. Se a fonte mostrar um rótulo genérico, revise a classificação no **Cadastro de docentes**. Para autoria desconhecida, reabra a **Transferência de atribuições** com as posições exatas do grupo quando houver evidência. Para correções incompletas ou conflitantes, use o atalho para atuação ou regras, conforme o motivo. A comparação entre os indicadores de cadastro e atuação usa a mesma população de docentes históricos, mas cada indicador mede sua própria confirmação.
 
 Em **Prioridades do escalonamento**, o seletor oferece semestres com disciplinas importadas e carga positiva. A aplicação consulta as capturas de seção vazia de `capturas_sadhi.sqlite` em modo somente leitura, com o mesmo normalizador do pipeline. Use `--banco-ofertas` para indicar outro banco de ofertas. O ranking usa apenas docentes reais elegíveis no alvo e semestres anteriores com identidade confirmada, atuação confirmada e horários apuráveis. O cálculo parte das atribuições corrigidas e conta cada faixa de ocupação docente uma vez. A tabela de situações indica a etapa de revisão por docente. Um total de zero indica histórico apurado sem ocorrências. O traço indica ausência de apuração. Se só parte do histórico pôde ser apurada, o total corresponde aos semestres mostrados.
+
+Abra o nome do docente no ranking para ver os semestres, os esquemas, as cargas e os motivos de ausência de apuração. **Semestres de atuação** contam as confirmações de vínculo. **Semestres com aulas** contam os semestres com ocupação associada ao docente na visão corrigida. **Semestres apurados** exigem identidade e atuação confirmadas, atribuições integralmente conferidas e um esquema apurável. A CH histórica conhecida soma as faixas registradas, incluindo as de semestres sem apuração. A CH apurada soma todas as faixas dos semestres apurados. A mesma faixa compartilhada conta uma vez.
+
+| Indicador do ranking | Cálculo |
+|---|---|
+| Média de horários críticos | CH crítica total ÷ semestres apurados |
+| CH crítica (%) | CH crítica total ÷ CH apurada × 100 |
+| Cobertura por semestre (%) | Semestres apurados ÷ semestres com aulas × 100 |
+| Cobertura por carga (%) | CH apurada ÷ CH histórica conhecida × 100 |
+
+Um semestre comprovadamente sem aulas fica fora da cobertura por semestre. A situação **Sem aulas** requer um relatório docente que registre a ausência e tenha identidade validada, sem atribuição de origem que a contradiga. Quando a presença ou a ausência de aulas não pode ser verificada, o semestre aparece como **Dados insuficientes**. Assim, 100% de cobertura das aulas conhecidas pode coexistir com lacunas no período de atuação.
+
+**Ocupação crítica** é uma aula alocada em uma posição crítica do esquema semanal. Ela sempre conta na CH crítica histórica. **Imposição crítica** é uma ocupação em posição crítica que a disponibilidade original conhecida do docente indicava como não preferencial. As disponibilidades originais até 2027.1 não estão acessíveis. A origem das preferências críticas fica desconhecida, inclusive nos relatórios históricos. Disponibilidades alteradas pela comissão não servem para distinguir ocupações voluntárias de impostas. A primeira coleta da disponibilidade original está prevista para 2027.2.
 
 Em **Diagnóstico técnico**, expanda as métricas, as exclusões por etapa ou as divergências nas grades. O diagnóstico conta outros recortes, como horários distintos por docente ou rótulo. Os indicadores do acervo contam posições nas grades por turma.
 
@@ -327,7 +340,8 @@ Turmas e ofertas são contadas dentro de cada módulo. O consolidado agrupa a sa
 
 - Oito semestres integram o dashboard histórico. Revisar as grades com extração incompleta em 2024.2, conferindo as referências e as cargas alocadas nas páginas já arquivadas.
 - A página de prioridades apura quatro blocos semanais a partir da ocupação reconstruída das grades de turma. Revisar os candidatos e os casos indefinidos com evidência por docente e semestre, bem como as divergências de autoria e compartilhamento.
-- Consolidar as datas e os períodos de atuação do cadastro, revisar a autoria retroativa e medir cobertura temporal antes de usar o histórico na compensação. Preservar lacunas de autoria, esquema e fonte. Usar as disponibilidades históricas já arquivadas somente nas avaliações em que a origem e o período puderem ser confirmados.
+- Consolidar os períodos de atuação, revisar a autoria retroativa e preservar as lacunas de identidade, esquema e cobertura antes de usar o histórico na compensação.
+- A partir de 2027.2, preservar as disponibilidades originais e distinguir as ocupações críticas originalmente preferenciais, impostas e de origem desconhecida. Contabilizar toda ocupação crítica no histórico. Na futura função objetivo, dispensar a penalização específica por imposição quando a posição crítica tiver sido originalmente preferencial. Manter indisponibilidades absolutas explicitamente identificadas como restrições rígidas.
 - Depois de concluir a base oficial, estudar prioridade compensatória, decaimento temporal, normalização por carga e cobertura, rodízio de horários críticos e continuidade de esquema. A integração com a função objetivo depende da definição dos critérios e pesos.
 
 ## Desenvolvimento com Codex
