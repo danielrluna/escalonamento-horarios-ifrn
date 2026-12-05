@@ -14,11 +14,11 @@ from cadastro_historico import PADRAO, aplicar_cadastro, indicadores_cadastro, l
 from historico_docentes import BANCO_HISTORICO, DIAS_HISTORICOS, conectar, janela_historica
 from normalizar_grades_turmas import extrair_paginas, paginas_oficiais, reconstruir_docentes
 from validar_historico import (
-    ESQUEMAS, GENERICO, chave_nome, codigo_critico, interpretar, ler_esquemas,
+    ESQUEMAS, GENERICO, POSICOES_CRITICAS, ROTULOS_ESQUEMAS, chave_nome, classificar_esquema, codigo_critico, interpretar, ler_esquemas,
 )
 from visualizar_metricas import CSS_PORTAL
 
-CATEGORIAS = ("chegada_antecipada", "saida_tardia", "saida_noturna")
+CATEGORIAS = tuple(POSICOES_CRITICAS)
 # Extrai a sigla que consta do rótulo. O relatório docente não fornece o cadastro oficial.
 ROTULO_CURSO = re.compile(r"^(.+?)[ ]*\d+\s*[MVNT]$", re.IGNORECASE)
 ARQUIVOS = ("horarios_historicos.json", "aulas_historicas.csv", "controle_historico.json",
@@ -134,22 +134,20 @@ def reconstruir(banco, periodos, confirmacoes):
             for f in turno["faixas"]:
                 horarios[semestre][f["posicao"], f["inicio"], f["fim"]] = f
         dias = sorted({a["dia"] for a in interpretadas}, key=DIAS_HISTORICOS.index)
-        if fonte["generico"]:
-            esquema, status = "indefinido", "indefinido"
-        elif (fonte["id_docente"], semestre) in confirmacoes and fonte["identidade"] != "conflito":
-            esquema = confirmacoes[fonte["id_docente"], semestre]
-            status = "confirmado" if esquema != "indefinido" else "indefinido"
-        else:
-            esquema = next((nome for nome, par in ESQUEMAS.items() if tuple(dias) == par), "indefinido")
-            status = "inferido" if esquema in ESQUEMAS else "indefinido"
+        registrado = None if fonte["generico"] or fonte["identidade"] == "conflito" else confirmacoes.get(
+            (fonte["id_docente"], semestre)
+        )
+        esquema, status, candidatos = classificar_esquema([] if fonte["generico"] else dias, registrado)
         normalizadas = [aula_normalizada(a, fonte) for a in interpretadas]
+        apuravel = bool(normalizadas) and esquema in ESQUEMAS and status != "conflitante" and all(
+            a["posicao"] for a in normalizadas
+        )
         for a in normalizadas:
-            a["categoria_critica"] = codigo_critico(a, esquema)
+            a["categoria_critica"] = codigo_critico(a, esquema) if apuravel else None
         categorias = Counter(a["categoria_critica"] for a in normalizadas)
         grade.update(status_validacao="validada", horas_aula=sum(a["horas_aula"] for a in normalizadas),
-                     dias=dias, esquema=esquema, status_esquema=status,
-                     criticos={k: categorias[k] for k in CATEGORIAS}
-                     if esquema in ESQUEMAS and all(a["posicao"] for a in normalizadas) else None)
+                     dias=dias, esquema=esquema, status_esquema=status, esquemas_candidatos=candidatos,
+                     criticos={k: categorias[k] for k in CATEGORIAS} if apuravel else None)
         aulas.extend(normalizadas)
     return aulas, grades, divergencias, {
         s: sorted(perfil.values(), key=lambda f: (f["inicio"], f["fim"])) for s, perfil in horarios.items()
@@ -313,7 +311,7 @@ def comparar_legado(banco, periodos, aulas, grades, turmas, esquemas):
 
 def dados_oficiais(banco, periodos, esquemas, extracoes, cadastro):
     paginas = paginas_oficiais(banco, periodos)
-    aulas, turmas, problemas, revisadas, interpretadas = extrair_paginas(paginas, extracoes)
+    aulas, turmas, problemas, revisadas, interpretadas, nomes_professores = extrair_paginas(paginas, extracoes)
     originais, corrigidas, temporal, aplicacoes = aplicar_cadastro(aulas, cadastro)
     revisados = {(d["id"], s): registro["valor"] for d in cadastro["docentes"]
                  for s, registro in d.get("esquemas_por_semestre", {}).items()}
@@ -358,6 +356,7 @@ def dados_oficiais(banco, periodos, esquemas, extracoes, cadastro):
         )
     pacote = dict(
         fonte="oficial_por_turma", semestres=periodos, aulas=corrigidas, grades=grades,
+        rotulos_esquemas=ROTULOS_ESQUEMAS, nomes_professores=nomes_professores,
         original=dict(aulas=originais, grades=grades_originais, evolucao=dict(evolucao(periodos, grades_originais))),
         cadastro=cadastro, indicadores_temporais=indicadores, auditoria_temporal=temporal,
         pendencias_cadastro=pendencias_cadastro,
@@ -398,6 +397,7 @@ def main():
                 aulas, grades, divergencias, horarios = reconstruir(banco, periodos, esquemas)
                 divergencias.extend(inspecionar_turmas(aulas))
                 pacote = dict(fonte="legado_por_docente", semestres=periodos, aulas=aulas, grades=grades,
+                              rotulos_esquemas=ROTULOS_ESQUEMAS,
                               horarios=horarios, evolucao=dict(evolucao(periodos, grades)),
                               controle=controle(periodos, aulas, grades, divergencias))
             else:

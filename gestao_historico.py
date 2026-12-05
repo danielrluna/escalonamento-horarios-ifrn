@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from cadastro_historico import INVALIDAS, corresponde, limites, situacao, validar_cadastro
-from validar_historico import chave_nome
+from validar_historico import BLOCOS_SEMANAIS, ROTULOS_ESQUEMAS, chave_nome, inferir_esquema
 
 APP_ID = 0x49465247
 SCHEMA = """
@@ -78,7 +78,8 @@ def desfazer(banco, revisao):
 
 def catalogo(pacote):
     perfis = {d["id"]: d for d in pacote["cadastro"]["docentes"]}
-    ocorrencias = defaultdict(set)
+    ocorrencias, nomes, ids = defaultdict(set), defaultdict(set), defaultdict(set)
+    cargas = Counter()
     linhas = {}
     for a in pacote["original"]["aulas"]:
         if a["generico"] or not a["docente"]:
@@ -92,12 +93,17 @@ def catalogo(pacote):
             chave = "local-" + hashlib.sha256(marca.encode()).hexdigest()[:16]
             cadastro = {"id": chave, "nome": a["docente"], "aliases": [], "periodos": []}
         ocorrencias[chave].add(a["semestre"])
+        nomes[chave].add(a["docente"])
+        cargas[chave] += 1
+        if a.get("id_docente_original"):
+            ids[chave].add(a["id_docente_original"])
         linhas.setdefault(chave, cadastro)
     for chave, cadastro in perfis.items():
         linhas[chave] = cadastro
     estatistica = pacote["indicadores_temporais"]
     return [
         dict(d, cadastrado=chave in perfis, aparece=sorted(ocorrencias[chave]),
+             origem_identidade=dict(nomes=sorted(nomes[chave]), ids=sorted(ids[chave]), aulas=cargas[chave]),
              semestres_observados=len(ocorrencias[chave]),
              inconsistencias=estatistica.get(chave, {}).get("atribuicoes_inconsistentes", 0),
              semestres_confirmados=estatistica.get(chave, {}).get("semestres_atuacao", 0),
@@ -129,6 +135,7 @@ def docente_editavel(linha):
         "cadastrado", "aparece", "semestres_observados", "inconsistencias", "semestres_confirmados", "semestres_validados", "situacao_validacao",
         "classificacao_efetiva", "carga_alvo", "nascido_de_oferta", "ajuste_alvo", "participa_alvo",
         "elegivel_alvo", "categoria_alvo", "candidato_identidade", "conflito_identidade",
+        "origem_identidade", "identidade_docente",
     )}
 
 
@@ -209,6 +216,72 @@ def csv_periodos(conteudo):
     return [{k: v.strip() for k, v in linha.items()} for linha in linhas]
 
 
+FONTES_VALIDACAO = {
+    "operador": "Conhecimento do operador",
+    "docente": "Confirmação pelo próprio docente",
+    "colegas": "Informação de colegas do campus",
+    "coordenacao": "Informação da coordenação",
+    "suap": "Cadastro funcional do SUAP",
+    "documento": "Documento oficial",
+    "outra": "Outra fonte",
+}
+
+
+def fonte_validacao(pedido):
+    fonte = pedido.get("fonte")
+    if fonte is None:
+        # Revisões e chamadas anteriores usam um campo de texto livre.
+        if pedido.get("observacoes", "").strip():
+            raise ValueError("Selecione uma fonte da informação para registrar as observações.")
+        return {"evidencia": pedido.get("evidencia", "").strip()}
+    if fonte not in FONTES_VALIDACAO:
+        raise ValueError("Selecione uma fonte da informação.")
+    observacoes = pedido.get("observacoes", "").strip()
+    return {"fonte": FONTES_VALIDACAO[fonte], "observacoes": observacoes,
+            "evidencia": FONTES_VALIDACAO[fonte] + (f" · {observacoes}" if observacoes else "")}
+
+
+def celulas_validacao(pedido):
+    return {(c["id"], c["semestre"]) for c in pedido["celulas"]}
+
+
+def previa_validacao(pedido, pacote, docentes):
+    celulas = celulas_validacao(pedido)
+    por_id = {d["id"]: d for d in docentes}
+    valor = pedido["valor"]
+    estados = {"validada": "atuacao", "fora_atuacao": "fora", "afastamento": "afastamento",
+               "periodo_conflitante": "conflito", "periodo_nao_verificado": "pendente"}
+    avisos = []
+    novas_confirmacoes = 0
+
+    def avisar(d, semestre, mensagem, bloqueante=False):
+        avisos.append(dict(docente=d["nome"], semestre=semestre, motivo=mensagem, bloqueante=bloqueante))
+
+    for chave, semestre in sorted(celulas):
+        d = por_id.get(chave)
+        if not d or d["classificacao_efetiva"] in ("generico", "desconhecida") or semestre not in pacote["semestres"]:
+            raise ValueError("Selecione docentes e semestres da janela histórica.")
+        atual = situacao(d, semestre)
+        novas_confirmacoes += valor == "atuacao" and atual != "validada"
+        if atual in ("antes_ingresso", "depois_saida") and valor != "fora":
+            motivo = "Semestre anterior ao ingresso." if atual == "antes_ingresso" else "Semestre posterior à saída."
+            avisar(d, semestre, motivo, True)
+        elif atual in estados and estados[atual] not in ("pendente", valor):
+            aviso = {"validada": "Substitui um período de atuação confirmado.",
+                     "fora_atuacao": "Substitui um período registrado como fora do campus.",
+                     "afastamento": "Substitui um afastamento registrado.",
+                     "periodo_conflitante": "Substitui um período registrado como conflitante."}
+            avisar(d, semestre, aviso[atual])
+    if valor != "atuacao":
+        afetadas = Counter((a["id_cadastro"], a["semestre"]) for a in pacote["aulas"]
+                           if a.get("correcao_id") and a["estado_temporal"] == "validada")
+        for chave, semestre in sorted(celulas & afetadas.keys()):
+            avisar(por_id[chave], semestre,
+                   f"{afetadas[chave, semestre]} aula(s) com autoria corrigida perderiam a validação do destino.", True)
+    return dict(docentes=len({chave for chave, _ in celulas}), semestres=sorted({s for _, s in celulas}),
+                registros=len(celulas), novas_confirmacoes=novas_confirmacoes if valor == "atuacao" else None, avisos=avisos)
+
+
 def propor(estado, disponiveis, pedido, momento, pacote=None):
     tipo = pedido["tipo"]
     por_id = {d["id"]: d for d in disponiveis}
@@ -224,36 +297,62 @@ def propor(estado, disponiveis, pedido, momento, pacote=None):
         rotulo = f"Transferência de {regra['nome_original']} para {destino['nome']}"
     elif tipo == "confirmar_identidades":
         ids = list(dict.fromkeys(pedido["ids"]))
-        if not ids or any(k not in por_id or not por_id[k].get("candidato_identidade") for k in ids):
-            raise ValueError("Selecione correspondências candidatas ainda disponíveis.")
+        fonte = fonte_validacao(pedido)
+        evidencia = fonte["evidencia"]
+        if not ids:
+            raise ValueError("Selecione as identidades conferidas.")
+        if len(ids) > 1 and any(not por_id.get(k, {}).get("candidato_identidade") for k in ids):
+            raise ValueError("A confirmação em lote exige correspondências exatas e inequívocas.")
         for chave in ids:
-            linha = por_id[chave]
+            linha = por_id.get(chave)
+            if not linha or linha["identidade_docente"]["situacao"] not in ("candidata", "sem_correspondencia"):
+                raise ValueError("Revise as identidades conflitantes individualmente no cadastro.")
+            candidato = linha.get("candidato_identidade")
+            if not candidato and not (evidencia and (linha["aparece"] or linha["cadastrado"])):
+                raise ValueError("Informe a evidência para confirmar identidades sem correspondência candidata.")
             d = docentes.setdefault(chave, docente_editavel(linha))
-            candidato = linha["candidato_identidade"]
-            if candidato["id_sadhi"]:
-                d["id_sadhi"] = candidato["id_sadhi"]
-            d["confirmacao_identidade"] = dict(fontes=candidato["fontes"], nome=candidato["nome"],
-                                               confirmada_em=momento)
-        rotulo = f"Confirmação de {len(ids)} identidade(s) por correspondência exata"
-    elif tipo in ("validar_periodos", "validar_esquemas"):
-        evidencia = pedido["evidencia"].strip()
-        celulas = {(c["id"], c["semestre"]) for c in pedido["celulas"]}
-        if not celulas or not evidencia:
-            raise ValueError("Selecione registros e informe a evidência da validação.")
-        campo = "validacao_por_semestre" if tipo == "validar_periodos" else "esquemas_por_semestre"
-        grade_disponivel = {(g["id"], g["semestre"]) for g in central_validacao(pacote, disponiveis)["esquemas"]
-                            if g["id"]} if tipo == "validar_esquemas" else set()
+            fontes = list(candidato["fontes"]) if candidato else []
+            if evidencia:
+                fontes.append(evidencia)
+            d["confirmacao_identidade"] = dict(fontes=fontes, nome=linha["nome"], confirmada_em=momento, **fonte)
+        rotulo = f"Confirmação de {len(ids)} identidade(s) histórica(s)"
+    elif tipo == "validar_periodos":
+        fonte = fonte_validacao(pedido)
+        celulas = celulas_validacao(pedido)
+        if not celulas or not fonte["evidencia"]:
+            raise ValueError("Selecione docentes, semestres e a fonte da informação.")
         for chave, semestre in sorted(celulas):
             linha = por_id.get(chave)
             if not linha or linha["classificacao_efetiva"] in ("generico", "desconhecida") or semestre not in pacote["semestres"]:
                 raise ValueError("Selecione docentes e semestres da janela histórica.")
-            if tipo == "validar_esquemas" and (chave, semestre) not in grade_disponivel:
-                raise ValueError("Selecione somente semestres com grade docente identificável.")
             d = docentes.setdefault(chave, docente_editavel(linha))
-            d.setdefault(campo, {})[semestre] = dict(valor=pedido["valor"], evidencia=evidencia, alterada_em=momento)
-        rotulo = f"Validação de {len(celulas)} período(s)" if tipo == "validar_periodos" else (
-            f"Validação de {len(celulas)} esquema(s) semanal(is)"
-        )
+            d.setdefault("validacao_por_semestre", {})[semestre] = dict(valor=pedido["valor"], alterada_em=momento, **fonte)
+        rotulo = f"Validação de {len(celulas)} período(s)"
+    elif tipo == "corrigir_esquema":
+        if set(pedido) - {"tipo", "id", "semestre", "valor", "fonte", "observacoes", "evidencia", "alvo"}:
+            raise ValueError("Selecione somente um docente e um semestre para corrigir o esquema.")
+        chave, semestre, valor = pedido["id"], pedido["semestre"], pedido["valor"]
+        if not isinstance(chave, str) or not isinstance(semestre, str):
+            raise ValueError("Selecione somente um docente e um semestre para corrigir o esquema.")
+        if valor not in ROTULOS_ESQUEMAS:
+            raise ValueError("Selecione um esquema semanal válido.")
+        fonte = fonte_validacao(pedido)
+        if not fonte["evidencia"]:
+            raise ValueError("Informe a fonte da informação.")
+        grade = next((g for g in central_validacao(pacote, disponiveis)["esquemas"]
+                      if (g["id"], g["semestre"]) == (chave, semestre)), None)
+        if grade is None:
+            raise ValueError("Selecione uma grade docente identificada.")
+        if grade["bloqueio_esquema"]:
+            raise ValueError(grade["bloqueio_esquema"])
+        if valor in BLOCOS_SEMANAIS and not set(grade["carga_por_dia"]) <= BLOCOS_SEMANAIS[valor]:
+            raise ValueError("A grade tem aulas fora do bloco escolhido.")
+        if grade["esquema_registrado"] == valor:
+            raise ValueError("Esse esquema já está registrado para o semestre.")
+        d = docentes.setdefault(chave, docente_editavel(por_id[chave]))
+        # A revisão anterior guarda a classificação e a fonte anteriores.
+        d.setdefault("esquemas_por_semestre", {})[semestre] = dict(valor=valor, alterada_em=momento, **fonte)
+        rotulo = f"Correção de esquema de {d['nome']} em {semestre}"
     elif tipo in ("lote", "edicao"):
         ids = list(dict.fromkeys(pedido["ids"]))
         if not ids or set(ids) - por_id.keys():
@@ -335,6 +434,9 @@ def propor(estado, disponiveis, pedido, momento, pacote=None):
 
 def preparar_transferencia(estado, disponiveis, pedido, momento, pacote):
     origem = pedido["nome_original"].strip()
+    atribuicoes = set(pedido.get("selecionadas", []))
+    if not origem and not atribuicoes:
+        raise ValueError("Selecione as posições exatas para corrigir aulas sem autoria na origem.")
     por_id = {d["id"]: d for d in disponiveis}
     if pedido.get("novo_docente"):
         destino = novo_docente(pedido["novo_docente"], disponiveis)
@@ -354,7 +456,6 @@ def preparar_transferencia(estado, disponiveis, pedido, momento, pacote):
     }
     if not originais:
         raise ValueError("A origem não foi encontrada nas capturas brutas.")
-    atribuicoes = set(pedido.get("selecionadas", []))
     if atribuicoes - originais.keys():
         raise ValueError("A seleção contém aulas de outra origem ou já não disponíveis na captura.")
     selecionaveis = [originais[k] for k in atribuicoes] if atribuicoes else list(originais.values())
@@ -454,6 +555,12 @@ def central_validacao(pacote, docentes):
             inconsistencias[chave] += a["estado_temporal"] in INVALIDAS
     corrigidas = Counter(a["id_cadastro"] for a in pacote["aulas"] if a["id_cadastro"] and
                          not a["generico"] and a.get("correcao_id"))
+    destinos_pendentes = Counter(
+        r["correcoes"][0]["docente_corrigido"] for r in pacote["auditoria_temporal"]
+        if r["estado_corrigido"] != "validada" and len(r["correcoes"]) == 1
+        and r["correcoes"][0]["docente_corrigido"]
+    )
+    por_id = {d["id"]: d for d in docentes}
     excluidos = {d["id"] for d in docentes if d["classificacao_efetiva"] in ("generico", "desconhecida")}
     esquemas = []
     for g in pacote["grades"]:
@@ -463,8 +570,22 @@ def central_validacao(pacote, docentes):
         chave = g["id_cadastro"] or (next(iter(ids)) if len(ids) == 1 else None)
         if chave in excluidos:
             continue
+        inferido, estado_inferencia, candidatos = inferir_esquema(g["dias"])
+        docente = por_id.get(chave)
+        semestre = g["semestre"]
+        operador = (docente or {}).get("esquemas_por_semestre", {}).get(semestre, {}).get("valor")
+        registrado = operador or g["esquema_registrado"]
+        identidade = chave if g["identidade"] != "ambigua" else None
+        bloqueio = None
+        if not identidade:
+            bloqueio = "Revise a identidade docente."
+        elif situacao(docente, semestre) != "validada":
+            bloqueio = "Atuação no semestre sem confirmação."
         esquemas.append({k: g[k] for k in ("semestre", "docente", "esquema", "status_esquema",
                                           "esquemas_candidatos", "carga_por_dia")} |
-                        {"id": chave if g["identidade"] != "ambigua" else None})
+                        {"id": identidade, "esquema_inferido": inferido, "status_inferencia": estado_inferencia,
+                         "candidatos_inferidos": candidatos, "esquema_confirmado": operador,
+                         "esquema_registrado": registrado,
+                         "bloqueio_esquema": bloqueio})
     return dict(atribuicoes=dict(atribuicoes), inconsistencias=dict(inconsistencias),
-                atribuicoes_corrigidas=dict(corrigidas), esquemas=esquemas)
+                atribuicoes_corrigidas=dict(corrigidas), destinos_pendentes=dict(destinos_pendentes), esquemas=esquemas)

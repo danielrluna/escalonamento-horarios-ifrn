@@ -20,7 +20,21 @@ CABECALHO = re.compile(
     re.IGNORECASE,
 )
 GENERICO = {"ead", "ead - libras", "libras ead"}
-ESQUEMAS = {"segunda-quarta": ("segunda", "quarta"), "quarta-sexta": ("quarta", "sexta")}
+ESQUEMAS = {
+    "segunda-quarta": ("segunda", "quarta"),
+    "quarta-sexta": ("quarta", "sexta"),
+    "segunda-sexta": ("segunda", "sexta"),
+    "terca-quinta": ("terça", "quinta"),
+}
+ROTULOS_ESQUEMAS = {nome: f"{inicio.capitalize()}–{fim}" for nome, (inicio, fim) in ESQUEMAS.items()}
+ROTULOS_ESQUEMAS.update(outro="Outro esquema", indefinido="Indefinido")
+BLOCOS_SEMANAIS = {nome: frozenset(DIAS_UTEIS[DIAS_UTEIS.index(inicio):DIAS_UTEIS.index(fim) + 1])
+                  for nome, (inicio, fim) in ESQUEMAS.items()}
+POSICOES_CRITICAS = {
+    "chegada_antecipada": (0, frozenset(("M1", "M2", "M3", "M4"))),
+    "saida_tardia": (1, frozenset(("V5", "V6"))),
+    "saida_noturna": (1, frozenset(("N1", "N2", "N3", "N4"))),
+}
 PREFIXOS = dict(manhã="M", tarde="V", noite="N")
 
 
@@ -109,25 +123,35 @@ def chave_nome(nome):
 
 
 def inferir_esquema(dias):
-    """Um subconjunto não vazio é suficiente quando apenas um esquema é compatível."""
+    """Escolhe o menor bloco compatível com os dias observados na grade."""
     observados = set(dias)
-    candidatos = [nome for nome, permitidos in ESQUEMAS.items()
-                  if observados and observados <= set(permitidos)]
-    if len(candidatos) == 1:
-        return candidatos[0], "inferido", candidatos
-    return "indefinido", "candidato" if candidatos else "indefinido", candidatos
+    if not observados or observados == {"quarta"}:
+        return "indefinido", "indefinido", []
+    compativeis = [nome for nome, bloco in BLOCOS_SEMANAIS.items() if observados <= bloco]
+    if not compativeis:
+        return "indefinido", "indefinido", []
+    menor = min(len(BLOCOS_SEMANAIS[nome]) for nome in compativeis)
+    candidatos = [nome for nome in compativeis if len(BLOCOS_SEMANAIS[nome]) == menor]
+    escolhido = candidatos[0]
+    if len(candidatos) == 1 and (escolhido != "segunda-sexta" or observados == BLOCOS_SEMANAIS[escolhido]):
+        return escolhido, "inferido", candidatos
+    return "indefinido", "candidato", candidatos
+
+
+def classificar_esquema(dias, registrado=None):
+    if registrado is None:
+        return inferir_esquema(dias)
+    conflito = registrado in BLOCOS_SEMANAIS and not set(dias) <= BLOCOS_SEMANAIS[registrado]
+    return registrado, "conflitante" if conflito else "confirmado", []
+
 
 def codigo_critico(aula, esquema):
-    if esquema not in ESQUEMAS:
+    limites = ESQUEMAS.get(esquema)
+    if limites is None:
         return None
-    primeiro, ultimo = ESQUEMAS[esquema]
-    dia, posicao = aula["dia"], aula["posicao"]
-    if dia == primeiro and posicao in {"M1", "M2", "M3", "M4"}:
-        return "chegada_antecipada"
-    if dia == ultimo and posicao in {"V5", "V6"}:
-        return "saida_tardia"
-    if dia == ultimo and posicao in {"N1", "N2", "N3", "N4"}:
-        return "saida_noturna"
+    for categoria, (extremo, posicoes) in POSICOES_CRITICAS.items():
+        if aula["dia"] == limites[extremo] and aula["posicao"] in posicoes:
+            return categoria
     return None
 
 
@@ -137,8 +161,7 @@ def criticos(aulas, esquema):
     marcadas = [(a, a["categoria_critica"]) for a in aulas if a["categoria_critica"]]
     categorias = Counter(c for _, c in marcadas)
     situacoes = Counter(ROTULOS[a["classificacao"]] for a, _ in marcadas)
-    return dict(total=len(marcadas), chegada_antecipada=categorias["chegada_antecipada"],
-                saida_tardia=categorias["saida_tardia"], saida_noturna=categorias["saida_noturna"],
+    return dict(total=len(marcadas), **{k: categorias[k] for k in POSICOES_CRITICAS},
                 **{chave: situacoes[chave] for chave in ROTULOS.values()})
 
 
@@ -153,7 +176,7 @@ def ler_esquemas(caminho):
         for linha in leitor:
             par = linha["id_docente"], linha["semestre"]
             indice_semestre(par[1])
-            if not par[0] or par in esquemas or linha["esquema"] not in {*ESQUEMAS, "indefinido"}:
+            if not par[0] or par in esquemas or linha["esquema"] not in ROTULOS_ESQUEMAS:
                 raise ValueError(f"Esquema inválido ou duplicado na linha {leitor.line_num}.")
             esquemas[par] = linha["esquema"]
     return esquemas
@@ -237,21 +260,22 @@ def avaliar_coletivas(banco, semestre, confirmar, esquemas):
         horarios, janelas, ociosidade = horarios_diarios(aulas)
         dias = list(horarios)
         par = codigo, semestre
-        if par in esquemas and not base["generico"]:
-            esquema, fonte_esquema = esquemas[par], "confirmado_pelo_operador"
-        else:
-            esquema, fonte_esquema, _ = inferir_esquema([] if base["generico"] else dias)
+        esquema, status, candidatos = classificar_esquema(
+            [] if base["generico"] else dias, None if base["generico"] else esquemas.get(par)
+        )
+        apuravel = bool(aulas) and esquema in ESQUEMAS and status != "conflitante"
+        fonte_esquema = "confirmado_pelo_operador" if status == "confirmado" else status
         for a in aulas:
             a["classificacao"] = disponibilidade.get((a["dia"], a["inicio"], a["fim"])) or "sem informação"
-            a["categoria_critica"] = codigo_critico(a, esquema)
+            a["categoria_critica"] = codigo_critico(a, esquema) if apuravel else None
         metricas = dict(
             **sumarizar(aulas, None), horarios_por_dia=horarios, dias=dias, dias_com_aulas=len(dias),
-            janelas=janelas, tempo_ocioso_min=ociosidade, criticos=criticos(aulas, esquema),
+            janelas=janelas, tempo_ocioso_min=ociosidade, criticos=criticos(aulas, esquema) if apuravel else None,
         )
         metricas["aulas_criticas"] = metricas["criticos"]["total"] if metricas["criticos"] is not None else None
         resultados.append(dict(
             **base, grade_validada=True, sem_aulas=not aulas, totais_turnos=totais, metricas=metricas,
-            esquema_semanal=esquema, fonte_esquema=fonte_esquema, aulas=aulas,
+            esquema_semanal=esquema, fonte_esquema=fonte_esquema, esquemas_candidatos=candidatos, aulas=aulas,
         ))
     sobra = [dict(captura=d["id"], docente=d["docente"], estado=d["estado"])
              for d in fontes["disponibilidade"] if d["id"] not in usados]
@@ -267,7 +291,7 @@ def resumo(resultados):
     validos = [r for r in resultados if r["grade_validada"]]
     aulas = [a for r in validos for a in r["aulas"]]
     aulas_criticas = [a for a in aulas if a["categoria_critica"]]
-    com_esquema = [r for r in validos if r["esquema_semanal"] in ESQUEMAS]
+    com_esquema = [r for r in validos if r["metricas"]["criticos"] is not None]
     totais_criticos = Counter(a["categoria_critica"] for a in aulas_criticas)
     situacoes_criticas = Counter(ROTULOS[a["classificacao"]] for a in aulas_criticas)
     metr = sumarizar(aulas, None)
@@ -284,13 +308,13 @@ def resumo(resultados):
         identidades_excluidas=sum(r["identidade"] == "generico" for r in resultados),
         situacao_disponibilidades=dict(Counter(r["estado_disponibilidade"] for r in resultados)),
         esquemas=dict(Counter(r["esquema_semanal"] for r in validos)),
+        situacoes_esquemas=dict(Counter(r["fonte_esquema"] for r in validos)),
         docentes_com_esquema_definido=len(com_esquema), horas_aula_com_esquema=horas_com_esquema,
         cobertura_esquema_pct=percentual(horas_com_esquema, len(aulas)),
         cobertura_grade_pct=percentual(len(validos), len(resultados)),
         metricas=metr,
         criticos=dict(
-            total=len(aulas_criticas), chegada_antecipada=totais_criticos["chegada_antecipada"],
-            saida_tardia=totais_criticos["saida_tardia"], saida_noturna=totais_criticos["saida_noturna"],
+            total=len(aulas_criticas), **{k: totais_criticos[k] for k in POSICOES_CRITICAS},
             **{k: situacoes_criticas[k] for k in ROTULOS.values()},
         ) if com_esquema else None,
     )

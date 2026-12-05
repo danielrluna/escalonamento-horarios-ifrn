@@ -47,7 +47,19 @@
                 <h2>Fonte oficial do histórico</h2>
                 <p>O histórico usa as grades finais oficiais por turma do SADHI. A grade docente é reconstruída a partir dessas aulas. Os relatórios docentes anteriores ficam como acervo de comparação, pois podem omitir aulas de quem deixou o campus.</p>
                 <p>O importador preserva a página bruta. A validação confere a carga alocada por turma antes de incorporar as aulas ao visualizador. A leitura automática distingue as células alocadas dos indicadores numéricos e cruza a grade com a tabela complementar de professores. O piloto da INFO1M de 2023.1 conferiu 30 h/a. A apuração de horários críticos usa a grade final e o esquema semanal e independe da disponibilidade docente.</p>
-                <p>Um cadastro privado e independente da fonte registra períodos confirmados de atuação e correções justificadas de autoria. A versão original pode ser comparada com a corrigida. A compensação histórica usa apenas atribuições temporalmente validadas com esquema apurável; a grade da turma conserva todas as posições oficiais.</p>
+                <p>Um cadastro privado e independente da fonte registra períodos confirmados de atuação e correções justificadas de autoria. A versão original pode ser comparada com a corrigida. Os indicadores de prioridade histórica usam atribuições temporalmente validadas com esquema apurável. A grade da turma conserva todas as posições oficiais.</p>
+                <h3>Blocos semanais e horários críticos</h3>
+                <p>Os quatro blocos são inclusivos. A inferência usa o bloco compatível de menor extensão. Se dois blocos mínimos forem compatíveis, ambos ficam como candidatos. Uma quarta-feira isolada fica indefinida. Quando apenas segunda–sexta é compatível, a inferência exige aulas nos cinco dias. Com menos dias, o bloco fica como candidato. A grade informa os dias com aulas, sem medir os dias de presença no campus.</p>
+                <table>
+                    <thead><tr><th>Bloco</th><th>Chegada antecipada</th><th>Saída tardia</th><th>Saída noturna</th></tr></thead>
+                    <tbody>
+                        <tr><td>Segunda–quarta</td><td>Segunda, M1–M4</td><td>Quarta, V5–V6</td><td>Quarta, N1–N4</td></tr>
+                        <tr><td>Quarta–sexta</td><td>Quarta, M1–M4</td><td>Sexta, V5–V6</td><td>Sexta, N1–N4</td></tr>
+                        <tr><td>Segunda–sexta</td><td>Segunda, M1–M4</td><td>Sexta, V5–V6</td><td>Sexta, N1–N4</td></tr>
+                        <tr><td>Terça–quinta</td><td>Terça, M1–M4</td><td>Quinta, V5–V6</td><td>Quinta, N1–N4</td></tr>
+                    </tbody>
+                </table>
+                <p>O cálculo conta as posições efetivamente ocupadas no bloco daquele docente e semestre. A mesma faixa compartilhada entre turmas conta uma vez. Inferências inequívocas entram automaticamente na apuração após a confirmação de identidade e atuação. Uma correção manual se aplica a um único docente e semestre, tem precedência sobre a inferência e fica registrada com sua fonte na auditoria. As revisões anteriores preservam as classificações e fontes já registradas. Candidatos, outros esquemas, casos indefinidos e classificações incompatíveis ficam sem apuração. Zero indica que nenhuma posição crítica estava ocupada em um esquema apurável.</p>
             </section>
             <section class="card" id="modelo">
                 <h2>Modelo CP-SAT</h2>

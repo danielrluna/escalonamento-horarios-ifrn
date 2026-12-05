@@ -1,15 +1,17 @@
 """Separa participação no alvo, evidência de identidade e apuração histórica."""
 import hashlib
+import re
 import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
 from avaliar_grade import percentual
-from cadastro_historico import CAMPOS_TOTAIS
+from cadastro_historico import CAMPOS_TOTAIS, INVALIDAS
 from historico_docentes import indice_semestre
+from indicadores_gestao import FORA_VINCULO, detalhe_autoria_pendente
 from normalizar_disciplinas import ofertas
-from validar_historico import GENERICO, chave_nome
+from validar_historico import ESQUEMAS, GENERICO, chave_nome
 
 BANCO_OFERTAS = Path("capturas_sadhi.sqlite")
 ALVO_PADRAO = "2027.1"
@@ -35,9 +37,10 @@ def consultar_ids_legados(banco):
     if banco.execute("PRAGMA user_version").fetchone()[0] < 1:
         return []
     return [tuple(r) for r in banco.execute(
-        """SELECT DISTINCT c.docente, i.candidato FROM capturas c
-           JOIN identidades_historicas i ON i.id_origem=c.docente_id
-           WHERE c.tipo='grade_final' AND i.candidato IS NOT NULL"""
+        """SELECT DISTINCT c.docente, i.candidato, i.docente_id_validado
+           FROM capturas_vigentes c JOIN identidades_historicas i ON i.id_origem=c.docente_id
+           WHERE c.tipo='grade_final' AND c.estado <> 'falha'
+                 AND (i.candidato IS NOT NULL OR i.docente_id_validado IS NOT NULL)"""
     )]
 
 
@@ -54,7 +57,7 @@ def classe(d):
     return "provisorio"
 
 
-def preparar_catalogo(docentes, ofertas_alvo, alvo, ids_legados):
+def preparar_catalogo(docentes, ofertas_alvo, alvo, ids_legados, nomes_professores=()):
     linhas = {d["id"]: dict(d) for d in docentes}
     nomes = defaultdict(set)
     for d in linhas.values():
@@ -81,19 +84,84 @@ def preparar_catalogo(docentes, ofertas_alvo, alvo, ids_legados):
         linha = linhas[chave]
         linha["carga_alvo"] = linha.get("carga_alvo", 0) + carga
         linha["nascido_de_oferta"] = True
+        linha.setdefault("origem_identidade", {}).setdefault("ofertas", []).append(nome)
 
-    legados, por_sadhi = defaultdict(set), defaultdict(set)
-    for nome, id_sadhi in ids_legados:
+    legados, verificados, nomes_por_id = defaultdict(set), defaultdict(set), defaultdict(set)
+    for nome, candidato, validado in ids_legados:
         n = chave_nome(nome)
-        legados[n].add(id_sadhi)
-        por_sadhi[id_sadhi].add(n)
-    confirmados = defaultdict(set)
+        for identificador in (candidato, validado):
+            if identificador and re.fullmatch(r"sadhi:[0-9]+", identificador):
+                legados[n].add(identificador)
+                nomes_por_id[identificador].add(n)
+        if validado in legados[n]:
+            verificados[n].add(validado)
+    ids_por_cadastro = defaultdict(set)
     for d in linhas.values():
-        if d.get("id_sadhi"):
-            confirmados[d["id_sadhi"]].add(d["id"])
+        origem = d.get("origem_identidade", {})
+        for identificador in {*origem.get("ids", []), d.get("id_sadhi")} - {None, ""}:
+            ids_por_cadastro[identificador].add(d["id"])
+    professores = {chave_nome(n) for n in nomes_professores}
     candidatos = []
     for d in linhas.values():
         classificacao = classe(d)
+        origem = d.get("origem_identidade", {})
+        nomes_origem = {chave_nome(n) for n in [d["nome"], *d.get("aliases", []), *origem.get("nomes", [])]}
+        observados = set().union(*(legados[n] for n in nomes_origem))
+        brutos = set(origem.get("ids", []))
+        persistido = d.get("id_sadhi")
+        comprovados = brutos | set().union(*(verificados[n] for n in nomes_origem))
+        ids = observados | comprovados | ({persistido} if persistido else set())
+        ids_estaveis = {i for i in comprovados if re.fullmatch(r"sadhi:[0-9]+", i)}
+        confirmacao = d.get("confirmacao_identidade")
+        fontes = []
+        motivo = ""
+        if classificacao in ("generico", "desconhecida"):
+            situacao = classificacao
+            motivo = ("Rótulo coletivo exibido no SADHI." if situacao == "generico"
+                      else "O rótulo de origem não identifica um docente.")
+        elif any(nomes[n] - {d["id"]} for n in nomes_origem):
+            situacao, motivo = "conflito", "O mesmo nome ou alias aparece em mais de um cadastro."
+        elif len(ids) > 1 or any(ids_por_cadastro[i] - {d["id"]} or nomes_por_id[i] - nomes_origem for i in ids):
+            situacao, motivo = "conflito", "As fontes associam IDs diferentes ao nome ou o mesmo ID a nomes distintos."
+        elif confirmacao or persistido:
+            situacao = "confirmada"
+            fontes = list((confirmacao or {}).get("fontes", []))
+            if persistido:
+                fontes.append("ID SADHI no cadastro")
+        elif ids_estaveis:
+            situacao = "confirmada"
+            if brutos:
+                fontes.append("ID SADHI documentado na extração histórica")
+            else:
+                fontes.append("ID SADHI validado no acervo docente")
+            if not d.get("classificacao"):
+                classificacao = "real"
+        else:
+            nomes_grade = {chave_nome(n) for n in origem.get("nomes", [])}
+            chave = chave_nome(d["nome"])
+            if chave in nomes_grade and chave in professores:
+                fontes += ["Célula da grade por turma", "Tabela complementar de professores"]
+            if chave in nomes_grade and chave in legados and legados[chave]:
+                fontes += ["Nome exato na grade por turma e no acervo por docente"]
+            if origem.get("ofertas") and (nomes_grade or d["cadastrado"]):
+                fontes += [f"Nome exato nas ofertas de {alvo}"]
+            if fontes:
+                situacao, motivo = "candidata", "Nome exato e único nas fontes indicadas. Falta registrar a confirmação."
+                candidato = dict(id=d["id"], nome=d["nome"], id_sadhi=next(iter(ids), None), fontes=fontes)
+                d["candidato_identidade"] = candidato
+                candidatos.append(candidato)
+            else:
+                situacao = "sem_correspondencia"
+                if nomes_grade:
+                    fontes.append("Nome na grade por turma")
+                if d["cadastrado"]:
+                    fontes.append("Cadastro local")
+                motivo = ("O nome da grade não tem outra correspondência inequívoca nas fontes."
+                          if nomes_grade else "O cadastro não tem correspondência comprovável nas fontes do SADHI disponíveis.")
+        if situacao == "conflito":
+            d["conflito_identidade"] = motivo
+        d["identidade_docente"] = dict(situacao=situacao, motivo=motivo, fontes=fontes,
+                                       ids=sorted(ids), manual=d["id"].startswith("manual-"))
         d["classificacao_efetiva"] = classificacao
         d["carga_alvo"] = d.get("carga_alvo", 0)
         ajuste = d.get("elegibilidade_por_semestre", {}).get(alvo, d.get("elegivel_escalonamento"))
@@ -102,41 +170,50 @@ def preparar_catalogo(docentes, ofertas_alvo, alvo, ids_legados):
         d["elegivel_alvo"] = classificacao == "real" and d["participa_alvo"] and ajuste is not False
         d["categoria_alvo"] = ("real_com_participacao" if d["participa_alvo"]
                                else "real_sem_participacao") if classificacao == "real" else classificacao
-        n = chave_nome(d["nome"])
-        ids = legados[n]
-        if classificacao in ("generico", "desconhecida") or d.get("confirmacao_identidade") or d.get("id_sadhi"):
-            continue
-        if len(nomes[n]) != 1 or len(ids) > 1:
-            d["conflito_identidade"] = "Nome compartilhado ou múltiplos IDs legados."
-            continue
-        id_sadhi = next(iter(ids)) if ids else None
-        if id_sadhi and (len(por_sadhi[id_sadhi]) != 1 or confirmados[id_sadhi] - {d["id"]}):
-            d["conflito_identidade"] = "ID SADHI associado a múltiplos nomes ou cadastros."
-            continue
-        if id_sadhi or d["participa_alvo"]:
-            fontes = (["ID observado no acervo docente"] if id_sadhi else []) + (
-                ["Nome nas disciplinas do semestre-alvo"] if d["participa_alvo"] else []
-            )
-            candidato = dict(id=d["id"], nome=d["nome"], id_sadhi=id_sadhi, fontes=fontes)
-            d["candidato_identidade"] = candidato
-            candidatos.append(candidato)
     return sorted(linhas.values(), key=lambda d: chave_nome(d["nome"])), candidatos, ambiguas
+
+
+def registros_genericos(pacote, docentes):
+    conhecidos = {chave_nome(d["nome"]): d for d in docentes if d["classificacao_efetiva"] == "generico"}
+    registros = {}
+    for a in pacote["original"]["aulas"]:
+        chave = chave_nome(a["docente"] or "")
+        if not chave or not a["generico"]:
+            continue
+        r = registros.setdefault(chave, dict(nome=a["docente"], cadastrado=False, participa_alvo=False,
+                                           aparece=set(), origem_identidade=dict(nomes=[a["docente"]], aulas=0),
+                                           identidade_docente=dict(situacao="generico", manual=False,
+                                                                   motivo="Rótulo coletivo exibido no SADHI.",
+                                                                   fontes=["Grade por turma"], ids=[])))
+        r["aparece"].add(a["semestre"])
+        r["origem_identidade"]["aulas"] += 1
+    for chave in sorted(registros.keys() | conhecidos.keys()):
+        r, d = registros.get(chave), conhecidos.get(chave, {})
+        if r:
+            yield {**r, **d, "aparece": sorted(r["aparece"]), "origem_identidade": r["origem_identidade"]}
+        else:
+            yield d
 
 
 def diagnosticar(pacote, docentes, alvo):
     por_id = {d["id"]: d for d in docentes}
     por_nome = defaultdict(list)
     for d in docentes:
-        por_nome[chave_nome(d["nome"])].append(d)
+        for nome in {chave_nome(n) for n in [d["nome"], *d.get("aliases", [])]}:
+            por_nome[nome].append(d)
     por_sadhi = defaultdict(list)
     for d in docentes:
         if d.get("id_sadhi"):
             por_sadhi[d["id_sadhi"]].append(d)
     historico, antes_identificacao, identificadas = defaultdict(set), defaultdict(set), defaultdict(set)
     temporais_por_semestre = defaultdict(set)
+    periodos_pendentes, identidades_pendentes = defaultdict(set), defaultdict(set)
     genericas = desconhecidas = identificadas_atr = validadas_atr = 0
-    limite = indice_semestre(alvo)
-    for a in pacote["aulas"]:
+    limite = indice_semestre(alvo) if alvo else None
+    pendencias_autoria = []
+    temporais_pendentes = 0
+    destinos_correcao = {r["id"]: r["docente_corrigido"] for r in pacote["cadastro"]["correcoes"]}
+    for original, a in zip(pacote["original"]["aulas"], pacote["aulas"], strict=True):
         nome = chave_nome(a["docente"] or "")
         possiveis = por_sadhi[a["id_docente"]] if a["id_docente"] else []
         d = por_id.get(a["id_cadastro"]) or (possiveis[0] if len(possiveis) == 1 else None)
@@ -146,18 +223,37 @@ def diagnosticar(pacote, docentes, alvo):
             genericas += 1
             continue
         desconhecidas += not a["docente"] or bool(d and d["classificacao_efetiva"] == "desconhecida")
-        classe_pendente = d and d["classificacao_efetiva"] in ("provisorio", "desconhecida")
-        identidade = bool(a["docente"] and a["identidade"] != "ambigua" and not classe_pendente and (
-            a["id_docente"] or d and (d.get("confirmacao_identidade") or d.get("id_sadhi"))
+        identidade = bool(a["docente"] and a["identidade"] != "ambigua" and (
+            d["identidade_docente"]["situacao"] == "confirmada" if d else a["id_docente"]
         ))
         identificadas_atr += identidade
         validadas_atr += a["estado_temporal"] == "validada"
-        if indice_semestre(a["semestre"]) >= limite or not a["docente"] or (
+        if not identidade and a["estado_temporal"] not in FORA_VINCULO:
+            destino = por_id.get(destinos_correcao.get(a.get("correcao_id")))
+            pendencias_autoria.append(detalhe_autoria_pendente(original, a, d, destino))
+        temporais_pendentes += a["estado_temporal"] not in INVALIDAS | {"validada"}
+        if alvo is None or indice_semestre(a["semestre"]) >= limite:
+            continue
+        if not d and not a.get("correcao_id"):
+            # Uma atribuição afastada da visão corrigida ainda é evidência de uma pendência.
+            origem = por_nome[chave_nome(original["docente"] or "")]
+            possivel = por_id.get(original["id_cadastro"]) or (origem[0] if len(origem) == 1 else None)
+            if possivel and possivel["classificacao_efetiva"] not in ("generico", "desconhecida"):
+                historico[possivel["id"]].add(a["semestre"])
+                if a["estado_temporal"] == "identidade_ambigua":
+                    identidades_pendentes[possivel["id"]].add(a["semestre"])
+                else:
+                    periodos_pendentes[possivel["id"]].add(a["semestre"])
+        if not a["docente"] or (
             d and d["classificacao_efetiva"] == "desconhecida"
         ):
             continue
         if d:
             historico[d["id"]].add(a["semestre"])
+            if not identidade:
+                identidades_pendentes[d["id"]].add(a["semestre"])
+            if a["estado_temporal"] in ("sem_cadastro", "periodo_nao_verificado"):
+                periodos_pendentes[d["id"]].add(a["semestre"])
         ocupacao = (a["semestre"], a["dia"], a["inicio"], a["fim"])
         antes_identificacao[d["id"] if d else "rotulo:" + nome].add(ocupacao)
         if identidade and d:
@@ -175,12 +271,14 @@ def diagnosticar(pacote, docentes, alvo):
     linhas = []
     for d in docentes:
         chave = d["id"]
-        serie = [s for s in indicadores.get(chave, {}).get("serie", []) if indice_semestre(s["semestre"]) < limite]
+        serie = [s for s in indicadores.get(chave, {}).get("serie", [])
+                 if limite is not None and indice_semestre(s["semestre"]) < limite]
         ativos = sum(s["atuacao"] for s in serie)
         vistos = [s for s in serie if s["carga_validada"] is not None]
         conferidos = [s for s in vistos if
                        s["carga_validada"] == len(temporais_por_semestre[chave, s["semestre"]])]
-        esquemas = [s for s in conferidos if s["esquema"] in ("segunda-quarta", "quarta-sexta")]
+        esquemas = [s for s in conferidos if s["esquema"] in ESQUEMAS
+                    and s["status_esquema"] != "conflitante"]
         medidos = [s for s in esquemas if s["criticos"] is not None]
         if chave in ids_elegiveis and chave in temporais and esquemas:
             aptas[chave] = sum(s["carga_validada"] for s in esquemas)
@@ -190,6 +288,32 @@ def diagnosticar(pacote, docentes, alvo):
             continue
         categorias = {k: sum(s["criticos"][k] for s in medidos) for k in CAMPOS_TOTAIS} if chave in apuradas else {}
         total = sum(categorias.values()) if categorias else None
+        medidos_semestres = {s["semestre"] for s in medidos}
+        pendencias = []
+        if not historico[chave]:
+            situacao = "Docente sem histórico anterior"
+        else:
+            if chave not in identificadas or identidades_pendentes[chave] or len(conferidos) < len(vistos):
+                pendencias.append("identidade")
+            if periodos_pendentes[chave]:
+                pendencias.append("periodos")
+            if len(esquemas) < len(conferidos):
+                pendencias.append("esquemas")
+            if len(medidos) < len(esquemas):
+                pendencias.append("diagnostico")
+            if total is None and not pendencias:
+                pendencias.append("periodos")
+            if total is not None:
+                situacao = ("Histórico parcialmente apurável" if pendencias or historico[chave] - medidos_semestres
+                            else "Histórico apurado sem horários críticos" if total == 0
+                            else "Histórico apurado")
+            else:
+                situacao = {
+                    "identidade": "Identidade histórica pendente",
+                    "periodos": "Período de atuação pendente",
+                    "esquemas": "Esquema semanal não identificado",
+                    "diagnostico": "Horários críticos sem apuração",
+                }[pendencias[0]]
         linhas.append(dict(
             id=chave, nome=d["nome"], ativos=ativos if ativos else None, apurados=len(medidos) if categorias else None,
             historico=len(historico[chave]), validados=len(vistos), esquemas=len(esquemas),
@@ -198,10 +322,7 @@ def diagnosticar(pacote, docentes, alvo):
             criticos_total=total, media_criticos=total / len(medidos) if total is not None else None,
             pct_carga_em_criticos=percentual(total, apuradas[chave]) if total is not None else None,
             cobertura_pct=percentual(len(conferidos), ativos),
-            pendencia=("Sem histórico" if not historico[chave] else "Identidade sem confirmação" if chave not in identificadas
-                       else "Sem validação temporal" if not vistos else "Identidade parcial na carga validada" if not conferidos
-                       else "Esquema indefinido ou candidato" if not esquemas
-                       else "Carga crítica não apurável" if total is None else None),
+            pendencia=situacao, acoes=pendencias,
         ))
     etapas = [
         ("Ocupação histórica com nome", {k: len(v) for k, v in antes_identificacao.items()}),
@@ -228,12 +349,15 @@ def diagnosticar(pacote, docentes, alvo):
     )
     return dict(
         qualidade=dict(identificadas=identificadas_atr, validadas=validadas_atr,
-                       pendentes=len(pacote["aulas"]) - genericas - validadas_atr, genericas=genericas,
-                       desconhecidas=desconhecidas),
-        cobertura_esquemas=cobertura_esquemas,
-        ranking=ranking, insuficientes=[r for r in linhas if r["criticos_total"] is None], funil=funil,
+                       pendentes=temporais_pendentes, genericas=genericas,
+                       desconhecidas=desconhecidas, autoria_pendente=len(pendencias_autoria)),
+        cobertura_esquemas=cobertura_esquemas, pendencias_autoria=pendencias_autoria,
+        ranking=ranking, insuficientes=[r for r in linhas if r["pendencia"] != "Histórico apurado"], funil=funil,
         elegibilidade=dict(participantes=sum(d["participa_alvo"] for d in docentes), elegiveis=len(elegiveis),
+                           participantes_reais=sum(d["participa_alvo"] and d["classificacao_efetiva"] == "real"
+                                                   for d in docentes),
                            com_historico=sum(bool(r["historico"]) for r in linhas),
+                           conciliados=len(ids_elegiveis & identificadas.keys()),
                            validados=sum(bool(r["validados"]) for r in linhas),
                            esquema_apuravel=len(ranking), criticos=sum(r["criticos_total"] > 0 for r in ranking),
                            insuficientes=len(linhas) - len(ranking)),

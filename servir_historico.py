@@ -17,14 +17,14 @@ from flask import Flask, Response, abort, jsonify, request, send_file
 
 from cadastro_historico import PADRAO, ler_cadastro
 from gestao_historico import (
-    abrir, agora, atual, catalogo, central_validacao, conflitos, desfazer, impacto, inicializar, inserir, previa_transferencia, propor,
+    FONTES_VALIDACAO, abrir, agora, atual, catalogo, central_validacao, conflitos, desfazer, impacto, inicializar, inserir, previa_transferencia, previa_validacao, propor,
 )
 from historico_docentes import BANCO_HISTORICO, conectar, janela_historica
-from indicadores_gestao import indicadores_gestao, ocorrencias_de_validacao
+from indicadores_gestao import aulas_sem_autoria, indicadores_gestao, ocorrencias_de_validacao, resumo_acervo
 from elegibilidade_historica import (
-    ALVO_PADRAO, BANCO_OFERTAS, consultar_ids_legados, diagnosticar, ler_ofertas, preparar_catalogo,
+    ALVO_PADRAO, BANCO_OFERTAS, consultar_ids_legados, diagnosticar, ler_ofertas, preparar_catalogo, registros_genericos,
 )
-from validar_historico import ler_esquemas
+from validar_historico import ROTULOS_ESQUEMAS, ler_esquemas
 from visualizar_historico import CSS_PORTAL, dados_oficiais
 
 RAIZ = Path(__file__).resolve().parent
@@ -68,12 +68,16 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
 
     def contexto_alvo(pacote, alvo, fonte):
         ofertas, legados = fontes_alvo(fonte)
-        opcoes = sorted(set(ofertas) | set(periodo) | {ALVO_PADRAO})
-        if alvo not in opcoes:
-            raise ValueError("Semestre-alvo desconhecido.")
+        opcoes = sorted(ofertas)
+        if alvo is not None and alvo not in opcoes:
+            raise ValueError("O semestre-alvo precisa ter disciplinas importadas com carga a alocar.")
+        if alvo is None:
+            alvo = ALVO_PADRAO if ALVO_PADRAO in ofertas else next(reversed(opcoes), None)
         alvo_ofertas = ofertas.get(alvo, {})
-        docentes, candidatos, ambiguas = preparar_catalogo(catalogo(pacote), alvo_ofertas, alvo, legados)
-        return docentes, candidatos, ambiguas, opcoes, alvo_ofertas
+        docentes, candidatos, ambiguas = preparar_catalogo(
+            catalogo(pacote), alvo_ofertas, alvo, legados, pacote["nomes_professores"]
+        )
+        return docentes, candidatos, ambiguas, opcoes, alvo_ofertas, alvo
 
     def corrente():
         with closing(abrir(gestao)) as banco:
@@ -122,10 +126,11 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
     def estado():
         r = corrente()
         fonte = identificador_fonte()
-        pacote, _, validacao = calcular(r["dados"], fonte)
-        alvo = request.args.get("alvo", ALVO_PADRAO)
+        pacote, problemas, validacao = calcular(r["dados"], fonte)
         try:
-            docentes, candidatos, ambiguas, opcoes, ofertas_alvo = contexto_alvo(pacote, alvo, fonte)
+            docentes, candidatos, ambiguas, opcoes, ofertas_alvo, alvo = contexto_alvo(
+                pacote, request.args.get("alvo"), fonte
+            )
         except ValueError as erro:
             return jsonify(erro=str(erro)), 400
         diagnostico = diagnosticar(pacote, docentes, alvo)
@@ -139,18 +144,26 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
                 escopos[a["docente"]]["turmas"].add(a["turma"])
                 if a.get("disciplina"):
                     escopos[a["docente"]]["disciplinas"].add(a["disciplina"])
-        return jsonify(escopos_sadhi={d: {k: sorted(v) for k, v in campos.items()} for d, campos in escopos.items()},
+        return jsonify(acervo=resumo_acervo(pacote, docentes, validacao, diagnostico["qualidade"]),
+                       escopos_sadhi={d: {k: sorted(v) for k, v in campos.items()} for d, campos in escopos.items()},
                        revisao=r["id"], desfazivel=r["anterior"] is not None, docentes=docentes,
+                       genericos_historicos=list(registros_genericos(pacote, docentes)),
                        regras=pacote["cadastro"]["correcoes"], controle=pacote["controle"],
                        conflitos_regras=conflitos(pacote["cadastro"]["correcoes"]),
                        nomes_sadhi=sorted({a["docente"] for a in pacote["original"]["aulas"]
                                           if a["docente"] and not a["generico"]}, key=str.casefold),
                        inconsistencias=list(ocorrencias_de_validacao(validacao["atribuicoes"])),
+                       sem_autoria=list(aulas_sem_autoria(pacote, docentes)),
+                       problemas_grade=[p for p in problemas if p["codigo"] in (
+                           "sobreposicao_docente", "aulas_simultaneas_sem_compartilhamento_confirmado",
+                           "possivel_aula_compartilhada", "extracao_turma_divergente", "celula_nao_interpretada",
+                       )],
                        coberturas=indicadores_gestao(pacote, validacao["atribuicoes"]),
                        alvo=alvo, opcoes_alvo=opcoes, correspondencias=candidatos,
                        ofertas_alvo=dict(docentes=len(ofertas_alvo), carga=sum(ofertas_alvo.values()),
                                          ambiguas=ambiguas),
-                       validacao_historica=central_validacao(pacote, docentes),
+                       validacao_historica=central_validacao(pacote, docentes), fontes_validacao=list(FONTES_VALIDACAO.items()),
+                       opcoes_esquema=list(ROTULOS_ESQUEMAS.items()),
                        **diagnostico, auditoria=auditoria)
 
     @app.post("/api/previa")
@@ -163,9 +176,19 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
             try:
                 pedido = request.get_json()
                 conflitos_anteriores = set(conflitos(antes["cadastro"]["correcoes"]))
-                docentes, _, _, _, _ = contexto_alvo(antes, pedido.get("alvo", ALVO_PADRAO), fonte)
-                candidato, rotulo = propor(json.loads(r["dados"]), docentes, pedido, agora(), antes)
+                docentes, _, _, _, _, alvo = contexto_alvo(antes, pedido.get("alvo"), fonte)
+                if "ajuste_alvo" in pedido:
+                    if alvo is None:
+                        raise ValueError("Importe disciplinas antes de revisar a elegibilidade.")
+                    pedido["alvo"] = alvo
                 tipo = pedido["tipo"]
+                lote_validacao = None
+                if tipo == "validar_periodos":
+                    lote_validacao = previa_validacao(pedido, antes, docentes)
+                    if any(a["bloqueante"] for a in lote_validacao["avisos"]):
+                        return jsonify(erro="Revise os conflitos bloqueantes antes de confirmar.",
+                                       lote_validacao=lote_validacao), 422
+                candidato, rotulo = propor(json.loads(r["dados"]), docentes, pedido, agora(), antes)
                 regra_nova = candidato["correcoes"][-1] if tipo in ("regra", "transferencia") else None
                 transferencia = None
                 if tipo == "transferencia":
@@ -184,7 +207,6 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
                 serializado = json.dumps(candidato, ensure_ascii=False, sort_keys=True)
                 depois, _, _ = calcular(serializado, fonte)
                 diferenca = impacto(antes, depois)
-                alvo = pedido.get("alvo", ALVO_PADRAO)
                 novos_docentes, *_ = contexto_alvo(depois, alvo, fonte)
                 def resumo(pacote, catalogo_alvo):
                     analise = diagnosticar(pacote, catalogo_alvo, alvo)
@@ -204,7 +226,7 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
             previas[chave] = (r["id"], fonte, rotulo, candidato)
             while len(previas) > 24:
                 previas.popitem(last=False)
-            return jsonify(chave=chave, operacao=rotulo, transferencia=transferencia, **diferenca)
+            return jsonify(chave=chave, operacao=rotulo, transferencia=transferencia, lote_validacao=lote_validacao, **diferenca)
 
     @app.post("/api/confirmar")
     def confirmar():

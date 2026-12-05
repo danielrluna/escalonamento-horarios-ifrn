@@ -46,12 +46,12 @@ async function api(path, body) {
     method: "POST", headers: {"Content-Type":"application/json", "X-Gestao-Local":token}, body:JSON.stringify(body)
   });
   const json = await resposta.json();
-  if (!resposta.ok) throw Object.assign(new Error(json.erro || "Falha na operação."), json);
+  if (!resposta.ok) throw Object.assign(new Error(json.erro || "Falha na operação."), json, {status:resposta.status});
   return json;
 }
 function selecionar(secao, forcar = false) {
   aba = secao;
-  for (const id of ["dashboard","cadastro","validacao-historica","regras","transferencias","inconsistencias","importacoes","auditoria-pagina"]) $(id).hidden = id !== aba;
+  for (const id of ["dashboard","cadastro","validacao-historica","regras","transferencias","inconsistencias","pendencias-autoria","prioridades","importacoes","auditoria-pagina","diagnostico"]) $(id).hidden = id !== aba;
   $("historico-web").hidden = !["turma","docente"].includes(aba);
   for (const b of $("secoes").querySelectorAll("button")) b.setAttribute("aria-current", String(b.dataset.aba === aba));
   if (!$("historico-web").hidden && dados) {
@@ -84,10 +84,10 @@ function mostrarDocentes() {
     mostrarDocentes();
   });
   $("selecao-status").textContent = filtrados.length + " docente(s) no filtro · " + marcados.size + " selecionado(s).";
-  const cols = [["nome","Nome"],["categoria_alvo","Classificação"],["carga_alvo","h/a no alvo"],["elegivel_alvo","Elegível no alvo"],["id","ID interno"],["primeiro","Primeiro registro"],["ultimo","Último registro"],
+  const cols = [["nome","Nome"],["classificacao_efetiva","Classificação"],["id","ID interno"],["primeiro","Primeiro registro"],["ultimo","Último registro"],
     ["ingresso","Ingresso"],["saida","Saída"],["situacao","Situação funcional"],
     ["situacao_validacao","Validação"],["inconsistencias","Inconsistências"],["semestres_observados","Semestres observados"],
-    ["semestres_validados","Semestres validados"],["semestres_confirmados","Atuação confirmada"]];
+    ["semestres_validados","Semestres com aulas e atuação confirmada"],["semestres_confirmados","Atuação confirmada"]];
   const cabecalho = cols.map(([k,nome]) => botao(nome + (ordem === k ? (sentido === 1 ? " ↑" : " ↓") : ""), () => {
     sentido = ordem === k ? -sentido : 1;
     ordem = k;
@@ -103,7 +103,7 @@ function mostrarDocentes() {
       mostrarDocentes();
     });
     let entrada = d.ingresso, saida = d.saida, nome = d.nome, situacao = d.situacao;
-    let categoria = categoriasDoc[d.categoria_alvo], elegibilidade = d.elegivel_alvo ? "Sim" : "Não";
+    let categoria = classesDoc[d.classificacao_efetiva];
     let acao = botao("Editar", () => {edicao=d.id;mostrarDocentes();});
     if (edicao === d.id) {
       const campo = (v, rotulo) => {
@@ -120,30 +120,20 @@ function mostrarDocentes() {
       categoria.setAttribute("aria-label","Classificação docente");
       categoria.append(new Option("Automática",""),...Object.entries(classesDoc).map(([k,n])=>new Option(n,k)));
       categoria.value=d.classificacao ?? "";
-      elegibilidade=no("select");
-      elegibilidade.setAttribute("aria-label","Elegibilidade neste alvo");
-      elegibilidade.append(new Option("Automática","auto"),new Option("Incluir","sim"),new Option("Excluir","nao"));
-      elegibilidade.value=d.ajuste_alvo == null ? "auto" : d.ajuste_alvo ? "sim" : "nao";
       const idSADHI = campo(d.id_sadhi,"ID SADHI confirmado");
       const aliases = campo((d.aliases || []).join(", "),"Aliases exatos separados por vírgula");
       const evidencia = campo(d.evidencia,"Evidência cadastral");
       acao = no("div");
       const obs = campo(d.observacoes, "Observações");
-      const elegivel = no("select");
-      elegivel.setAttribute("aria-label", "Elegível ao escalonamento atual");
-      elegivel.append(new Option("Elegibilidade desconhecida",""),new Option("Elegível","sim"),
-        new Option("Não elegível","nao"));
-      elegivel.value = d.elegivel_escalonamento == null ? "" : d.elegivel_escalonamento ? "sim" : "nao";
-      acao.append(idSADHI, aliases, evidencia, obs, elegivel, botao("Prévia", () => previsualizar({
-        tipo:"edicao", ids:[d.id], ajuste_alvo:elegibilidade.value === "auto" ? null : elegibilidade.value === "sim",
+      acao.append(idSADHI, aliases, evidencia, obs, botao("Prévia", () => previsualizar({
+        tipo:"edicao", ids:[d.id],
         campos:{classificacao:categoria.value || null,nome:nome.value.trim(), ingresso:entrada.value.trim() || null,
           saida:saida.value.trim() || null,situacao:situacao.value.trim() || null,
           id_sadhi:idSADHI.value.trim() || null,aliases:aliases.value.split(",").map(v => v.trim()).filter(Boolean),
-          evidencia:evidencia.value.trim() || null,observacoes:obs.value.trim() || null,
-          elegivel_escalonamento:elegivel.value ? elegivel.value==="sim" : null}
+          evidencia:evidencia.value.trim() || null,observacoes:obs.value.trim() || null}
       })), botao("Cancelar edição", () => {edicao=undefined;mostrarDocentes();}));
     }
-    return [check,nome,categoria,d.carga_alvo,elegibilidade,d.id,d.aparece[0],d.aparece.at(-1),entrada,saida,situacao,d.situacao_validacao,
+    return [check,nome,categoria,d.id,d.aparece[0],d.aparece.at(-1),entrada,saida,situacao,d.situacao_validacao,
       d.inconsistencias,d.semestres_observados,d.semestres_validados,d.semestres_confirmados,acao];
   });
   $("docentes").replaceChildren(tabela([todos,...cabecalho,"Editar"],linhas));
@@ -176,7 +166,8 @@ function labelOc(campo, valor) {
 }
 function filtrarOcorrencias() {
   const termos = normal($("buscar-ocorrencias").value.trim()).split(/\s+/).filter(Boolean);
-  return dados.inconsistencias.filter(r => {
+  const registros = revisaoOc.categoria === "sem_autoria" ? dados.sem_autoria : dados.inconsistencias;
+  return registros.filter(r => {
     if (revisaoOc.categoria !== "todas" && r.revisao_temporal !== revisaoOc.categoria) return false;
     if (revisaoOc.dias.size && !revisaoOc.dias.has(r.dia)) return false;
     if (revisaoOc.desde && r.fim <= revisaoOc.desde || revisaoOc.ate && r.inicio >= revisaoOc.ate) return false;
@@ -191,6 +182,13 @@ function filtrarOcorrencias() {
       compararTexto(labelOc(k,valorOc(a,k)),labelOc(k,valorOc(b,k)));
     return revisaoOc.ordem * diferenca;
   });
+}
+function abrirOcorrencias(categoria, nome = "") {
+  $("limpar-filtros-ocorrencias").click();
+  revisaoOc.categoria = categoria;
+  $("buscar-ocorrencias").value = nome;
+  atualizarFiltrosOc();
+  selecionar("inconsistencias");
 }
 function janelaOcorrencias() {
   const linhas = filtrarOcorrencias();
@@ -236,7 +234,8 @@ function criarTabelaOcorrencias() {
   caixa.className = "scroll";
   caixa.tabIndex = 0;
   const tab = no("table");
-  tab.setAttribute("aria-label","Atribuições com inconsistências temporais");
+  const registros = revisaoOc.categoria === "sem_autoria" ? dados.sem_autoria : dados.inconsistencias;
+  tab.setAttribute("aria-label",revisaoOc.categoria === "sem_autoria" ? "Aulas com autoria desconhecida" : "Inconsistências nas atribuições");
   const head = tab.createTHead(), titulos = head.insertRow(), filtros = head.insertRow();
   const th = no("th");
   th.scope = "col";
@@ -270,14 +269,14 @@ function criarTabelaOcorrencias() {
     const sum = no("summary","Filtrar " + nome);
     sum.dataset.filtro = campo;
     painel.append(sum);
-    const valores = [...new Set(dados.inconsistencias.map(r => valorOc(r,campo)))].sort(
+    const valores = [...new Set(registros.map(r => valorOc(r,campo)))].sort(
       (a,b)=>compararTexto(labelOc(campo,a),labelOc(campo,b)));
     const ativos = revisaoOc.filtros.get(campo);
     painel.append(listaFiltro(valores,ativos,v=>labelOc(campo,v),nome));
     if (campo === "faixa") {
       const extra = no("div");
       extra.className = "controles-faixa";
-      const dias = diasEmOrdem.filter(d => dados.inconsistencias.some(r => r.dia === d));
+      const dias = diasEmOrdem.filter(d => registros.some(r => r.dia === d));
       extra.append(no("strong","Dia da semana"),listaFiltro(dias,revisaoOc.dias,v=>v,"dia da semana"));
       for (const [k,label] of [["desde","A partir de"],["ate","Até"]]) {
         const l = no("label",label);
@@ -313,15 +312,16 @@ function criarTabelaOcorrencias() {
   tab.createTBody().id = "ocorrencias-corpo";
   caixa.append(tab);
   $("ocorrencias").replaceChildren(caixa);
-  revisaoOc.fonte = dados.inconsistencias;
+  revisaoOc.fonte = registros;
 }
 function mostrarOcorrencias() {
   if (!dados) return;
-  if (revisaoOc.fonte !== dados.inconsistencias) criarTabelaOcorrencias();
+  if (revisaoOc.fonte !== (revisaoOc.categoria === "sem_autoria" ? dados.sem_autoria : dados.inconsistencias)) criarTabelaOcorrencias();
   const {linhas,paginas,exibidas} = janelaOcorrencias();
   const todas = dados.inconsistencias.length;
+  const totalCategoria = revisaoOc.categoria === "sem_autoria" ? dados.sem_autoria.length : todas;
   const resolvidas = dados.inconsistencias.filter(r=>r.revisao_temporal==="resolvida").length;
-  const textos = {pendente:`Pendentes (${todas-resolvidas})`,resolvida:`Resolvidas (${resolvidas})`,todas:`Todas (${todas})`};
+  const textos = {pendente:`Pendentes (${todas-resolvidas})`,resolvida:`Resolvidas (${resolvidas})`,todas:`Todas (${todas})`,sem_autoria:`Aulas sem autoria (${dados.sem_autoria.length})`};
   for (const b of $("categorias-ocorrencias").querySelectorAll("button")) {
     b.textContent = textos[b.dataset.categoria];
     b.setAttribute("aria-current", String(b.dataset.categoria === revisaoOc.categoria));
@@ -341,14 +341,14 @@ function mostrarOcorrencias() {
   }
   const selecionadas = linhas.filter(r=>atribuicoesMarcadas.has(r.chave_atribuicao)).length;
   const naPagina = exibidas.filter(r=>atribuicoesMarcadas.has(r.chave_atribuicao)).length;
-  const validas = new Set(dados.inconsistencias.map(r=>r.chave_atribuicao));
+  const validas = new Set([...dados.inconsistencias,...dados.sem_autoria].map(r=>r.chave_atribuicao));
   for (const chave of atribuicoesMarcadas) if (!validas.has(chave)) atribuicoesMarcadas.delete(chave);
   const fora = atribuicoesMarcadas.size - selecionadas;
   const check = $("selecionar-pagina-cabecalho");
   check.checked = naPagina > 0 && naPagina === exibidas.length;
   check.indeterminate = naPagina > 0 && naPagina < exibidas.length;
   check.disabled = !exibidas.length;
-  $("contagem-ocorrencias").textContent = linhas.length + " de " + todas + " registros.";
+  $("contagem-ocorrencias").textContent = linhas.length + " de " + totalCategoria + " registros.";
   $("pagina-ocorrencias").textContent = "Página " + (revisaoOc.pagina+1) + " de " + paginas;
   $("ocorrencias-anterior").disabled = !revisaoOc.pagina;
   $("ocorrencias-proxima").disabled = revisaoOc.pagina + 1 >= paginas;
@@ -388,7 +388,7 @@ function mostrarOcorrencias() {
   if (!exibidas.length) {
     const aviso = corpo.insertRow().insertCell();
     aviso.colSpan = 9;
-    aviso.textContent = "Nenhuma inconsistência corresponde à seleção.";
+    aviso.textContent = "Nenhum registro corresponde à seleção.";
   }
 }
 function opcoesTransferencia() {
@@ -401,7 +401,7 @@ function opcoesTransferencia() {
   }
   for (const k of ["origem","semestre_inicio","semestre_fim","alcance"]) f.elements[k].disabled = Boolean(selecaoExata.length);
   $("transferencia-selecao").textContent = selecaoExata.length ?
-    selecaoExata.length + " atribuição(ões) exata(s) selecionada(s) na tabela de inconsistências." :
+    selecaoExata.length + " atribuição(ões) exata(s) selecionada(s) para revisão." :
     "Sem atribuições avulsas selecionadas.";
   $("limpar-atribuicoes").hidden = !selecaoExata.length;
 }
@@ -409,7 +409,7 @@ function preencherTransferencia() {
   const f = $("transferir");
   const origem = f.elements.origem.value;
   const destino = f.elements.destino.value;
-  f.elements.origem.replaceChildren(new Option("Selecione",""),...dados.nomes_sadhi.map(n => new Option(n)));
+  f.elements.origem.replaceChildren(new Option(selecaoExata.length && !origem ? "Sem autoria no SADHI" : "Selecione",""),...dados.nomes_sadhi.map(n => new Option(n)));
   f.elements.origem.value = origem;
   f.elements.destino.replaceChildren(new Option("Selecione",""),...dados.docentes.map(d => new Option(d.nome,d.id)));
   f.elements.destino.value = selecionarNovoDestino
@@ -458,9 +458,7 @@ function mostrarRegras() {
 }
 const classesDoc = {real:"Docente real",historico:"Docente histórico",generico:"Registro genérico",
   provisorio:"Identidade provisória",desconhecida:"Autoria desconhecida"};
-const categoriasDoc = {...classesDoc,real_com_participacao:"Real com participação",real_sem_participacao:"Real sem participação"};
-let alvo = sessionStorage.getItem("semestre-alvo-ifrn") || "2027.1";
-const candidatosMarcados = new Set();
+let alvo = sessionStorage.getItem("semestre-alvo-ifrn");
 const rankingCols = [
   ["nome","Nome"],["ativos","Semestres ativos"],["apurados","Semestres apurados"],
   ["chegada_antecipada","Chegadas antecipadas"],["saida_tardia","Saídas tardias"],["saida_noturna","Saídas noturnas"],
@@ -510,178 +508,379 @@ function mostrarRanking() {
     const td = corpo.insertRow().insertCell();
     td.colSpan = rankingCols.length;
     td.textContent = dados.ranking.length ? "Nenhum registro corresponde ao filtro."
-      : "Nenhum docente elegível possui horários críticos apuráveis neste alvo.";
+      : "Nenhum docente elegível tem histórico apurável neste semestre-alvo.";
   }
 }
-function mostrarCandidatos() {
-  const ids = new Set(candidatosExibidos.map(d=>d.id));
-  for (const id of candidatosMarcados) if (!ids.has(id)) candidatosMarcados.delete(id);
-  $("confirmar-candidatos").disabled = !candidatosMarcados.size;
-  $("confirmar-candidatos").textContent = "Prévia da confirmação ("+candidatosMarcados.size+")";
-  $("selecionar-candidatos").disabled = !candidatosExibidos.length;
-  $("candidatos").replaceChildren(tabela(["Selecionar","Nome exato","ID SADHI candidato","Evidência"],
-    candidatosExibidos.map(d=>{
-      const check = no("input");
-      check.type="checkbox";
-      check.checked=candidatosMarcados.has(d.id);
-      check.setAttribute("aria-label","Confirmar identidade de "+d.nome);
-      check.addEventListener("change",()=>{
-        if (check.checked) candidatosMarcados.add(d.id); else candidatosMarcados.delete(d.id);
-        mostrarCandidatos();
-      });
-      return [check,d.nome,d.id_sadhi,d.fontes.join(" · ")];
-    })));
-}
-const estadosMatriz = {atuacao:"Atuação confirmada",fora:"Fora do período de atuação",
-  afastamento:"Afastamento",pendente:"Pendente de validação",conflito:"Informação conflitante"};
-const esquemasConfirmaveis = {"segunda-quarta":"Segunda–quarta","quarta-sexta":"Quarta–sexta",
-  outro:"Outro esquema",indefinido:"Indefinido"};
-const situacoesCentral = {confirmado:"Confirmado",pendente:"Pendente",conflito:"Conflitante"};
+const estadosMatriz = {atuacao:"Atuação confirmada",fora:"Não atuava no campus",afastamento:"Afastado",
+  pendente:"Pendente de confirmação",conflito:"Informação conflitante",antes:"Antes do ingresso",depois:"Após a saída"};
+const statusEsquema = {candidato:"Candidato",indefinido:"Indefinido",conflitante:"Conflitante",inferido:"Inferido",confirmado:"Confirmado"};
+const statusIdentidade = {confirmada:"Identidade confirmada",candidata:"Alta confiança · aguarda confirmação",
+  conflito:"Identidade ambígua",sem_correspondencia:"Sem correspondência",generico:"Registro genérico",
+  desconhecida:"Autoria desconhecida"};
+const statusPeriodo = {pendente:"Pendentes ou parciais",sem_confirmacao:"Pendentes",parcial:"Parcialmente confirmados",confirmado:"Confirmados"};
+const abasValidacao = [...$("etapas-validacao").querySelectorAll("[role=tab]")];
+const validacao = Object.fromEntries(["identidade","periodos"].map(etapa=>[etapa,{
+  docentes:new Set(), semestres:new Set(), filtrados:[], candidatos:[], celulas:[]
+}]));
 let etapaValidacao = "identidade";
-const selecaoValidacao = new Map();
-let registrosValidacao = [];
-let candidatosExibidos = [];
 
-function abrirValidacao(etapa) {
-  if (etapa !== etapaValidacao) {
-    selecaoValidacao.clear();
-    candidatosMarcados.clear();
-    $("situacao-central").value = "";
-    $("validar-lote").elements.evidencia.value = "";
+function opcoes(select, entradas, inicial) {
+  const anterior = select.value;
+  select.replaceChildren(...Object.entries(entradas).map(([v,rotulo])=>new Option(rotulo,v)));
+  select.value = Object.hasOwn(entradas,anterior) ? anterior : inicial;
+}
+function fonteDaInformacao(form) {
+  return {fonte:form.elements.fonte.value || null, observacoes:form.elements.observacoes.value.trim()};
+}
+function selecaoCheck(rotulo, marcado, aoAlterar = null) {
+  const check = no("input");
+  check.type = "checkbox";
+  check.checked = marcado;
+  check.setAttribute("aria-label",rotulo);
+  if (aoAlterar) check.addEventListener("change",()=>aoAlterar(check.checked));
+  return check;
+}
+function montarValidacao() {
+  const modelo = $("form-validacao-template");
+  for (const [etapa, estado] of Object.entries(validacao)) {
+    const painel = $("validar-"+etapa);
+    if (etapa === "periodos") painel.append(modelo.content.cloneNode(true));
+    const form = estado.form = painel.querySelector("form");
+    opcoes(form.elements.situacao,etapa === "identidade" ? {"":"Todas",...statusIdentidade,
+      candidata:"Nome exato e inequívoco",manual:"Cadastro manual"} : {"":"Todos",...statusPeriodo},"");
+    const fonte = no("select"), obs = no("textarea");
+    fonte.name = "fonte";
+    fonte.required = etapa !== "identidade";
+    obs.name = "observacoes";
+    obs.rows = 2;
+    const labelFonte = no("label","Fonte da informação"), labelObs = no("label","Observações complementares (opcional)");
+    labelFonte.append(fonte);
+    labelObs.append(obs);
+    form.querySelector("[data-fonte]").append(labelFonte,labelObs);
+    if (etapa === "periodos") {
+      form.querySelector("[data-titulo-situacao]").textContent = "3. Definir a situação dos períodos";
+      const situacoes = Object.fromEntries(["atuacao","fora","afastamento","pendente"].map(k=>[k,estadosMatriz[k]]));
+      opcoes(form.elements.valor,{"":"Selecione",...situacoes},"");
+      form.elements.janela_toda.addEventListener("click",()=>{
+        estado.semestres = new Set(Object.keys(dados.controle));
+        mostrarValidacao();
+      });
+      form.elements.limpar_janela.addEventListener("click",()=>{
+        estado.semestres.clear();
+        mostrarValidacao();
+      });
+    }
+    for (const filtro of ["busca","situacao","participacao","confirmados"]) {
+      form.elements[filtro]?.addEventListener("input",mostrarValidacao);
+    }
+    form.elements.marcar.addEventListener("click",()=>{
+      if (etapa === "identidade") {
+        estado.individual = null;
+        estado.docentes = new Set(estado.candidatos);
+      } else for (const id of estado.filtrados) estado.docentes.add(id);
+      mostrarValidacao();
+    });
+    form.elements.limpar.addEventListener("click",()=>{
+      estado.docentes.clear();
+      mostrarValidacao();
+    });
+    form.addEventListener("submit",e=>{
+      e.preventDefault();
+      const fonte = fonteDaInformacao(form);
+      if (etapa === "identidade") {
+        previsualizar({tipo:"confirmar_identidades",ids:[...estado.docentes],...fonte});
+      } else {
+        previsualizar({tipo:"validar_periodos",
+          celulas:estado.celulas,valor:form.elements.valor.value,...fonte});
+      }
+    });
+  }
+}
+function abrirValidacao(etapa, nome) {
+  if (etapa === "elegibilidade") {
+    selecionar("prioridades");
+    $("revisar-elegibilidade").open = true;
+    $("revisar-elegibilidade").querySelector("summary").focus();
+    return;
   }
   etapaValidacao = etapa;
+  if (nome !== undefined) {
+    if (etapa === "esquemas") {
+      const filtros = $("filtros-esquemas");
+      filtros.reset();
+      filtros.elements.busca.value = nome;
+      filtros.elements.situacao.value = "";
+    } else {
+      const estado = validacao[etapa];
+      estado.form.elements.busca.value = nome;
+      estado.form.elements.situacao.value = "";
+      estado.form.elements.participacao.value = "";
+      if (estado.form.elements.confirmados) estado.form.elements.confirmados.value = "";
+      estado.docentes.clear();
+    }
+  }
   selecionar("validacao-historica");
   if (dados) mostrarValidacao();
 }
-function statusMatriz(d, s) {
-  if ((d.ingresso && s < d.ingresso) || (d.saida && s > d.saida)) return "fora";
-  return d.validacao_por_semestre?.[s]?.valor ??
-    (d.periodos.some(p=>p.inicio <= s && (!p.fim || s <= p.fim)) ? "atuacao" : "pendente");
+function statusMatriz(d, semestre) {
+  if (d.ingresso && semestre < d.ingresso) return "antes";
+  if (d.saida && semestre > d.saida) return "depois";
+  return d.validacao_por_semestre?.[semestre]?.valor ??
+    (d.periodos.some(p=>p.inicio <= semestre && (!p.fim || semestre <= p.fim)) ? "atuacao" : "pendente");
 }
-function checkboxValidacao(chave, descricao, bloqueado = false) {
-  const check = no("input");
-  check.type = "checkbox";
-  check.checked = selecaoValidacao.has(chave);
-  check.disabled = bloqueado;
-  check.setAttribute("aria-label",descricao);
-  check.addEventListener("change",()=>{
-    if (check.checked) selecaoValidacao.set(chave,true);
-    else selecaoValidacao.delete(chave);
-    atualizarSelecaoValidacao();
+function progressoValidacao(etapa, linhas, rotulos) {
+  const contagem = new Map();
+  for (const status of linhas) contagem.set(status,(contagem.get(status) || 0)+1);
+  $("progresso-"+etapa).replaceChildren(...Object.entries(rotulos).map(([k,rotulo])=>{
+    const item = no("li");
+    item.append(no("strong",contagem.get(k) || 0),document.createTextNode(" "+rotulo));
+    return item;
+  }));
+}
+function checkboxDoLote(estado, docente) {
+  return selecaoCheck("Selecionar "+docente.nome,estado.docentes.has(docente.id),marcado=>{
+    if (marcado) estado.docentes.add(docente.id);
+    else estado.docentes.delete(docente.id);
+    mostrarValidacao();
   });
+}
+function cabecalhoSelecao(estado, rotulo) {
+  const total = estado.filtrados.length;
+  const check = selecaoCheck(rotulo,total > 0 && estado.docentes.size === total,marcado=>{
+    estado.docentes = new Set(marcado ? estado.filtrados : []);
+    mostrarValidacao();
+  });
+  check.disabled = !total;
+  check.indeterminate = estado.docentes.size > 0 && estado.docentes.size < total;
   return check;
 }
-function atualizarSelecaoValidacao() {
-  $("selecao-validacao").textContent = fmt(selecaoValidacao.size)+" selecionados";
+function ajustarSelecao(estado, ids) {
+  estado.filtrados = ids;
+  const visiveis = new Set(ids);
+  for (const id of estado.docentes) if (!visiveis.has(id)) estado.docentes.delete(id);
+}
+function consultarCadastro(d) {
+  $("pesquisa").value = d.nome;
+  $("situacao").value = "";
+  $("semestre").value = "";
+  $("pendencias").checked = false;
+  mostrarDocentes();
+  selecionar("cadastro");
+}
+function mostrarIdentidades(estado, participa) {
+  const {form} = estado;
+  const linhas = [...dados.docentes.filter(d=>d.identidade_docente.situacao !== "generico"),
+    ...dados.genericos_historicos];
+  const totais = linhas.flatMap(d=>[d.identidade_docente.situacao,...(d.identidade_docente.manual ? ["manual"] : [])]);
+  progressoValidacao("identidade",totais,{
+    confirmada:"identidades confirmadas",candidata:"correspondências de alta confiança",
+    conflito:"identidades ambíguas",sem_correspondencia:"identidades sem correspondência",
+    manual:"cadastros manuais",generico:"registros genéricos",desconhecida:"rótulos sem identificação"
+  });
+  const busca = normal(form.elements.busca.value.trim()), filtro = form.elements.situacao.value;
+  const filtrados = linhas.filter(d=>{
+    const identidade = d.identidade_docente, origem = d.origem_identidade;
+    const temNome = [d.nome,...(origem?.nomes || []),...(origem?.ofertas || [])].some(n=>normal(n).includes(busca));
+    return temNome && participa(d) &&
+      (!filtro || filtro === identidade.situacao || filtro === "manual" && identidade.manual);
+  });
+  estado.candidatos = filtrados.filter(d=>d.candidato_identidade).map(d=>d.id);
+  if (!estado.docentes.size || !filtrados.some(d=>d.id === estado.individual)) estado.individual = null;
+  ajustarSelecao(estado,estado.individual ? [estado.individual] : estado.candidatos);
+  form.elements.marcar.disabled = !estado.candidatos.length;
+  form.elements.fonte.required = Boolean(estado.individual);
+  const atual = estado.individual && filtrados.find(d=>d.id === estado.individual);
+  if (atual) form.elements.fonte.setAttribute("aria-label","Fonte da informação para "+atual.nome);
+  else form.elements.fonte.removeAttribute("aria-label");
+  const acoes = {
+    confirmada:d=>d.cadastrado ? botao("Consultar cadastro",()=>consultarCadastro(d)) : null,
+    candidata:()=>no("span","Conferir e confirmar"),
+    conflito:d=>botao("Revisar no cadastro",()=>consultarCadastro(d)),
+    sem_correspondencia:d=>botao("Confirmar com fonte",()=>{
+      estado.individual = d.id;
+      estado.docentes = new Set([d.id]);
+      mostrarValidacao();
+      form.elements.fonte.focus();
+    }),
+    desconhecida:()=>botao("Revisar autoria",()=>abrirOcorrencias("sem_autoria")),
+    generico:()=>null
+  };
+  form.querySelector("[data-tabela]").replaceChildren(filtrados.length ? tabela(
+    ["Selecionar","Nome apresentado no SADHI","Docente no cadastro","ID SADHI","Primeiro semestre",
+      "Último semestre","Aulas na origem","Situação da identidade","Motivo da pendência","Fonte da identificação","Ação recomendada"],
+    filtrados.map(d=>{
+      const {situacao,motivo,fontes,ids,manual} = d.identidade_docente;
+      const origem = d.origem_identidade;
+      const nomes = [...new Set([...(origem?.nomes || []),...(origem?.ofertas || [])])];
+      const checkbox = d.candidato_identidade ? selecaoCheck("Selecionar "+d.nome,estado.docentes.has(d.id),marcado=>{
+        if (estado.individual) {
+          estado.docentes.clear();
+          estado.individual = null;
+        }
+        if (marcado) estado.docentes.add(d.id);
+        else estado.docentes.delete(d.id);
+        mostrarValidacao();
+      }) : estado.individual === d.id ? "Selecionado" : null;
+      return [checkbox,nomes.join(" / ") || null,d.cadastrado ? d.nome+(manual ? " · Manual" : "") : null,
+        ids.join(" / ") || null,d.aparece[0],d.aparece.at(-1),origem?.aulas || 0,statusIdentidade[situacao],
+        motivo || null,fontes.join(" · ") || null,acoes[situacao](d)];
+    })) : no("p","Nenhum docente corresponde aos filtros."));
+}
+function janelaValidacao(estado, semestres) {
+  const {form} = estado;
+  const janela = form.querySelector("[data-janela]");
+  if (janela.dataset.semestres !== semestres.join(",")) {
+    janela.dataset.semestres = semestres.join(",");
+    janela.replaceChildren(...semestres.map(semestre=>{
+      const rotulo = no("label",semestre);
+      rotulo.className = "check";
+      const check = selecaoCheck("Selecionar semestre "+semestre,estado.semestres.has(semestre),marcado=>{
+        if (marcado) estado.semestres.add(semestre);
+        else estado.semestres.delete(semestre);
+        mostrarValidacao();
+      });
+      check.value = semestre;
+      rotulo.prepend(check);
+      return rotulo;
+    }));
+  }
+  for (const check of janela.querySelectorAll("input")) check.checked = estado.semestres.has(check.value);
+  form.querySelector("[data-resumo-janela]").textContent = fmt(estado.semestres.size)+" de "+fmt(semestres.length)+" semestres selecionados.";
+}
+function mostrarPeriodos(estado, docentes, semestres) {
+  const {form} = estado;
+  opcoes(form.elements.confirmados,{"":"Qualquer quantidade",...Object.fromEntries(
+    semestres.map((_,i)=>[String(i+1),String(i+1)])),zero:"0"},"");
+  const linhas = docentes.map(d=>{
+    const estados = semestres.map(s=>statusMatriz(d,s));
+    const confirmados = estados.filter(s=>s === "atuacao").length;
+    const revisados = estados.filter(s=>!["pendente","conflito"].includes(s)).length;
+    return {d,estados,confirmados,status:revisados === semestres.length ? "confirmado" : revisados ? "parcial" : "sem_confirmacao"};
+  });
+  progressoValidacao("periodos",linhas.map(r=>r.status),{
+    sem_confirmacao:"docentes pendentes",parcial:"parcialmente confirmados",confirmado:"com todos os semestres revisados"
+  });
+  const filtro = form.elements.situacao.value, qtd = form.elements.confirmados.value;
+  const filtrados = linhas.filter(r=>(!filtro || r.status === filtro ||
+    filtro === "pendente" && r.status !== "confirmado") && (!qtd || r.confirmados === (qtd === "zero" ? 0 : Number(qtd))));
+  ajustarSelecao(estado,filtrados.map(r=>r.d.id));
+  const painel = form.querySelector("[data-tabela]");
+  if (!filtrados.length) painel.replaceChildren(no("p","Nenhum docente corresponde aos filtros."));
+  else {
+    const grade = tabela([cabecalhoSelecao(estado,"Marcar todos os docentes filtrados"),"Docente","Situação","Semestres com atuação confirmada",...semestres],
+      filtrados.map(({d,status,confirmados,estados})=>[checkboxDoLote(estado,d),d.nome,statusPeriodo[status],
+        confirmados,...estados.map(s=>estadosMatriz[s])]));
+    grade.classList.add("validacao-matriz");
+    painel.replaceChildren(grade);
+  }
+  estado.celulas = [...estado.docentes].flatMap(id=>[...estado.semestres].map(semestre=>({id,semestre})));
+}
+let esquemaEmEdicao;
+
+function abrirCorrecaoEsquema(grade, tipos) {
+  esquemaEmEdicao = grade;
+  const form = $("form-corrigir-esquema");
+  form.reset();
+  opcoes(form.elements.valor,{"":"Selecione",...tipos},"");
+  opcoes(form.elements.fonte,{"":"Selecione",...Object.fromEntries(dados.fontes_validacao)},"");
+  $("dados-esquema-atual").textContent = grade.docente+" · "+grade.semestre+" · "+
+    (grade.esquema_registrado ? tipos[grade.esquema_registrado]+" registrado" :
+      grade.status_esquema === "inferido" ? tipos[grade.esquema]+" inferido" : "Sem esquema apurável");
+  $("corrigir-esquema").showModal();
+}
+function mostrarEsquemas() {
+  const form = $("filtros-esquemas");
+  const tipos = Object.fromEntries(dados.opcoes_esquema);
+  opcoes(form.elements.esquema,{"":"Todos",...tipos},"");
+  opcoes(form.elements.semestre_grade,{"":"Todos",...Object.fromEntries(Object.keys(dados.controle).map(s=>[s,s]))},"");
+  const participante = dados.alvo ? "Participantes de "+dados.alvo : "Participantes atuais";
+  opcoes(form.elements.participacao,{"":"Todos",atual:participante,historico:"Somente históricos"},"");
+  const busca = normal(form.elements.busca.value.trim()), participacao = form.elements.participacao.value;
+  const participantes = new Set(dados.docentes.filter(d=>d.participa_alvo).map(d=>d.id));
+  const filtroEsquema = form.elements.esquema.value, semestre = form.elements.semestre_grade.value;
+  const filtro = form.elements.situacao.value, todos = dados.validacao_historica.esquemas;
+  const status = g=>g.id ? g.status_esquema : "conflitante";
+  const prioridade = Object.keys(statusEsquema);
+  progressoValidacao("esquemas",todos.map(status),statusEsquema);
+  const grades = todos.filter(g=>normal(g.docente).includes(busca) &&
+    (!participacao || participantes.has(g.id) === (participacao === "atual")) && (!semestre || g.semestre === semestre) &&
+    (!filtroEsquema || g.esquema === filtroEsquema ||
+      !g.esquema_registrado && g.esquemas_candidatos.includes(filtroEsquema)) &&
+    (!filtro || status(g) === filtro || filtro === "revisar" && ["candidato","indefinido","conflitante"].includes(status(g))))
+    .sort((a,b)=>prioridade.indexOf(status(a))-prioridade.indexOf(status(b)) ||
+      compararTexto(a.docente,b.docente) || compararTexto(a.semestre,b.semestre));
+  $("contagem-esquemas").textContent = fmt(grades.length)+" de "+fmt(todos.length)+" grades no filtro.";
+  $("tabela-esquemas").replaceChildren(grades.length ?
+    tabela(["Docente","Semestre","Dias com aulas","Carga por dia (h/a)","Esquema inferido","Esquema utilizado","Situação","Ação"],
+      grades.map(g=>{
+        const dias = diasEmOrdem.filter(d=>Object.hasOwn(g.carga_por_dia,d));
+        const inferido = g.status_inferencia === "candidato" ?
+          g.candidatos_inferidos.map(v=>tipos[v]).join(" / ") : tipos[g.esquema_inferido];
+        const utilizado = g.esquema_registrado ?
+          tipos[g.esquema_registrado]+(g.esquema_confirmado ? " · Operador" : " · CSV") :
+          g.status_esquema === "inferido" ? tipos[g.esquema] : null;
+        const acao = !g.id ? botao("Revisar identidade",()=>abrirValidacao("identidade",g.docente)) :
+          g.bloqueio_esquema ? botao("Revisar atuação",()=>abrirValidacao("periodos",g.docente)) :
+          botao("Corrigir esquema",()=>abrirCorrecaoEsquema(g,tipos));
+        return [g.docente,g.semestre,dias.join(", "),dias.map(d=>d+" "+g.carga_por_dia[d]).join(" · "),
+          inferido,utilizado,statusEsquema[status(g)],acao];
+      })) : no("p","Nenhuma grade corresponde aos filtros."));
 }
 function mostrarValidacao() {
-  const etapa = etapaValidacao;
-  const s = Object.keys(dados.controle);
-  const form = $("validar-lote");
-  const busca = normal($("buscar-validacao").value.trim());
-  const filtro = $("situacao-central").value;
-  const visivel = (nome, estado) => normal(nome).includes(busca) && (!filtro || filtro === estado);
-  const central = dados.validacao_historica;
-  const historicos = dados.docentes.filter(d=>(d.aparece.length || central.atribuicoes_corrigidas[d.id]) &&
-    !["generico","desconhecida"].includes(d.classificacao_efetiva));
-  const contagem = {confirmado:0,pendente:0,conflito:0};
-  const conta = k => {contagem[k]++; return k;};
-  $("validar-identidade").hidden = etapa !== "identidade";
-  form.hidden = etapa === "identidade";
-  for (const b of $("etapas-validacao").querySelectorAll("button")) {
-    b.setAttribute("aria-current",String(b.dataset.etapa === etapa));
+  if (!dados) return;
+  const ativo = document.activeElement;
+  const rotuloSelecao = ativo?.matches('#validacao-historica input[type=checkbox]') ? ativo.getAttribute("aria-label") : null;
+  for (const b of abasValidacao) {
+    const atual = b.dataset.etapa === etapaValidacao;
+    b.setAttribute("aria-selected",String(atual));
+    b.tabIndex = atual ? 0 : -1;
+    $(b.getAttribute("aria-controls")).hidden = !atual;
   }
-  registrosValidacao = [];
-  if (etapa === "identidade") {
-    const escopoIdentidades = new Set(historicos.map(d=>d.id));
-    const estados = dados.docentes.filter(d=>escopoIdentidades.has(d.id) || d.candidato_identidade || d.conflito_identidade || d.confirmacao_identidade)
-      .map(d=>[d,conta(d.conflito_identidade ? "conflito" :
-      d.id_sadhi || d.confirmacao_identidade ? "confirmado" : "pendente")]);
-    const exibidos = estados.filter(([d,estado])=>visivel(d.nome,estado));
-    candidatosExibidos = exibidos.filter(([d])=>d.candidato_identidade).map(([d])=>d.candidato_identidade);
-    mostrarCandidatos();
-    $("identidades-status").replaceChildren(tabela(["Docente","Situação","Evidência ou pendência","Cadastro"],
-      exibidos.filter(([d])=>!d.candidato_identidade).map(([d,estado])=>[d.nome,situacoesCentral[estado],
-        d.conflito_identidade || d.confirmacao_identidade?.fontes.join(" · ") || d.id_sadhi || "Sem candidato inequívoco",
-        botao("Consultar cadastro",()=>{
-          $("pesquisa").value=d.nome;mostrarDocentes();selecionar("cadastro");
-        })])));
-  } else {
-    const opcoes = etapa === "periodos" ? estadosMatriz : etapa === "esquemas" ? esquemasConfirmaveis :
-      {auto:"Confirmar critério automático",sim:"Manter participante elegível",nao:"Excluir do semestre-alvo"};
-    const ultimoValor = form.elements.valor.value;
-    form.elements.valor.replaceChildren(...Object.entries(opcoes).map(([k,n])=>new Option(n,k)));
-    if (ultimoValor in opcoes) form.elements.valor.value = ultimoValor;
-    const temporal = etapa === "periodos", elegibilidade = etapa === "elegibilidade";
-    $("intervalo-validacao").hidden = !temporal;
-    $("campo-evidencia-validacao").hidden = elegibilidade;
-    form.elements.evidencia.required = !elegibilidade;
-    $("orientacao-validacao").textContent = temporal ?
-      "Marque docentes para aplicar o intervalo ou marque células específicas. Os contadores referem-se às células da matriz." :
-      elegibilidade ? "A revisão se aplica a "+dados.alvo+". A inclusão exige participação nas disciplinas do semestre." :
-      "Confira a carga por dia. A grade permite inferir um esquema de aulas; ela não registra preferências declaradas.";
-    for (const [campo,padrao] of [["desde",s[0]],["ate",s.at(-1)]]) {
-      const anterior = form.elements[campo].value;
-      form.elements[campo].replaceChildren(...s.map(v=>new Option(v)));
-      form.elements[campo].value = s.includes(anterior) ? anterior : padrao;
-    }
-    let colunas, linhas;
-    if (temporal) {
-      colunas = ["Selecionar docente","Docente","Primeira aparição","Última aparição","Atuação confirmada",
-        "Atribuições de origem","Recebidas por correção","Inconsistências","Situação","Elegível no alvo",...s];
-      linhas = historicos.flatMap(d=>{
-        const estados = s.map(v=>statusMatriz(d,v));
-        const tipos = estados.map(v=>conta(v === "conflito" ? "conflito" : v === "pendente" ? "pendente" : "confirmado"));
-        if (!normal(d.nome).includes(busca) || filtro && !tipos.includes(filtro)) return [];
-        registrosValidacao.push(d.id,...s.filter((_,i)=>!filtro || tipos[i] === filtro).map(v=>d.id+"|"+v));
-        const celulas = s.map((v,i)=>{
-          const rotulo = estadosMatriz[estados[i]], label = no("label",rotulo);
-          label.prepend(checkboxValidacao(d.id+"|"+v,d.nome+" · "+v+" · "+rotulo,Boolean(filtro && tipos[i] !== filtro)));
-          return label;
-        });
-        return [[checkboxValidacao(d.id,d.nome+" no intervalo",Boolean(filtro)),d.nome,d.aparece[0],d.aparece.at(-1),
-          s.filter((_,i)=>estados[i]==="atuacao").join(", "),central.atribuicoes[d.id] || 0,
-          central.atribuicoes_corrigidas[d.id] || 0, central.inconsistencias[d.id] || 0, tipos.includes("conflito") ? "Conflitante" :
-            tipos.includes("pendente") ? "Com pendências" : "Revisado",d.elegivel_alvo?"Sim":"Não",...celulas]];
-      });
-    } else if (elegibilidade) {
-      colunas = ["Selecionar","Docente","Classificação","Carga do alvo (h/a)","Ajuste","Elegível","Situação"];
-      linhas = dados.docentes.filter(d=>d.participa_alvo || d.aparece.length).flatMap(d=>{
-        const estado = conta(d.participa_alvo && d.classificacao_efetiva !== "real" ? "conflito" :
-          !d.participa_alvo || Object.hasOwn(d.elegibilidade_por_semestre || {},dados.alvo) ? "confirmado" : "pendente");
-        if (!visivel(d.nome,estado)) return [];
-        const bloqueado = !d.participa_alvo || d.classificacao_efetiva !== "real";
-        if (!bloqueado) registrosValidacao.push(d.id);
-        return [[checkboxValidacao(d.id,d.nome,bloqueado),d.nome,classesDoc[d.classificacao_efetiva],d.carga_alvo,
-          d.ajuste_alvo == null?"Automático":d.ajuste_alvo?"Incluir":"Excluir",d.elegivel_alvo?"Sim":"Não",situacoesCentral[estado]]];
-      });
-      for (const d of dados.ofertas_alvo.ambiguas) {
-        conta("conflito");
-        if (visivel(d.nome,"conflito")) linhas.push(["—",d.nome,d.motivo,d.horas_aula,"—","Não","Conflitante"]);
-      }
-    } else {
-      colunas = ["Selecionar","Docente","Semestre","Carga por dia (h/a)","Esquema","Origem da classificação"];
-      linhas = central.esquemas.flatMap(g=>{
-        const estado = conta(!g.id ? "conflito" : g.status_esquema==="confirmado" ? "confirmado" : "pendente");
-        if (!visivel(g.docente,estado)) return [];
-        const chave = g.id+"|"+g.semestre;
-        if (g.id) registrosValidacao.push(chave);
-        const dias = Object.entries(g.carga_por_dia).sort(([a],[b])=>diasEmOrdem.indexOf(a)-diasEmOrdem.indexOf(b));
-        return [[checkboxValidacao(chave,g.docente+" · "+g.semestre,!g.id),g.docente,g.semestre,
-          dias.map(([d,c])=>d+": "+c).join(" · "),esquemasConfirmaveis[g.esquema] || "Indefinido",
-          !g.id ? "Identidade conflitante" : g.status_esquema==="candidato" ?
-            "Candidato: "+g.esquemas_candidatos.map(v=>esquemasConfirmaveis[v]).join(" / ") :
-            {confirmado:"Confirmado",inferido:"Inferido",indefinido:"Indefinido"}[g.status_esquema]]];
-      });
-    }
-    $("tabela-validacao").replaceChildren(tabela(colunas,linhas));
-    const disponiveis = new Set(registrosValidacao.filter(k=>!temporal || !filtro || k.includes("|")));
-    for (const k of selecaoValidacao.keys()) if (!disponiveis.has(k)) selecaoValidacao.delete(k);
-    atualizarSelecaoValidacao();
-  }
-  $("resumo-validacao").textContent = Object.entries(contagem)
-    .map(([k,v])=>situacoesCentral[k]+": "+fmt(v)).join(" · ");
   $("desfazer-validacao").disabled = !dados.desfazivel;
+  if (etapaValidacao === "esquemas") {
+    mostrarEsquemas();
+    return;
+  }
+  const etapa = etapaValidacao, estado = validacao[etapa], {form} = estado;
+  const semestres = Object.keys(dados.controle), central = dados.validacao_historica;
+  opcoes(form.elements.fonte,{"":"Selecione",...Object.fromEntries(dados.fontes_validacao)},"");
+  const participante = dados.alvo ? "Participantes de "+dados.alvo : "Participantes atuais";
+  opcoes(form.elements.participacao,{"":"Todos",atual:participante,historico:"Somente históricos"},"");
+  const busca = normal(form.elements.busca.value.trim()), participacao = form.elements.participacao.value;
+  const temHistorico = d=>d.aparece?.length || central.atribuicoes_corrigidas[d.id] || central.destinos_pendentes[d.id];
+  const participa = d=>!participacao || (participacao === "atual" ?
+    d.participa_alvo : !d.participa_alvo && temHistorico(d));
+  const visivel = d=>normal(d.nome).includes(busca) && participa(d);
+  if (etapa === "identidade") mostrarIdentidades(estado,participa);
+  else {
+    const docentes = dados.docentes.filter(d=>!["generico","desconhecida"].includes(d.classificacao_efetiva) &&
+      (d.participa_alvo || temHistorico(d)));
+    mostrarPeriodos(estado,docentes.filter(visivel),semestres);
+    janelaValidacao(estado,semestres);
+    form.elements.marcar.disabled = !estado.filtrados.length;
+  }
+  const complemento = etapa === "identidade" ? "" : " · "+fmt(estado.celulas.length)+" registros no lote";
+  form.querySelector("[data-selecao]").textContent = fmt(estado.docentes.size)+" docentes selecionados"+complemento;
+  form.elements.limpar.disabled = !estado.docentes.size;
+  form.querySelector("[type=submit]").disabled = etapa === "identidade" ? !estado.docentes.size : !estado.celulas.length;
+  if (rotuloSelecao && !ativo.isConnected) {
+    [...form.querySelectorAll('input[type=checkbox]')].find(c=>c.getAttribute("aria-label") === rotuloSelecao)?.focus();
+  }
+}
+function mostrarElegibilidade() {
+  const form = $("form-elegibilidade");
+  const linhas = dados.docentes.filter(d=>d.participa_alvo).map(d=>{
+    const check = selecaoCheck("Selecionar "+d.nome,false);
+    check.name = "docente";
+    check.value = d.id;
+    check.disabled = d.classificacao_efetiva !== "real";
+    return [check,d.nome,classesDoc[d.classificacao_efetiva],d.carga_alvo,
+      d.ajuste_alvo == null ? "Automático" : d.ajuste_alvo ? "Incluir" : "Excluir",d.elegivel_alvo ? "Sim" : "Não"];
+  });
+  for (const d of dados.ofertas_alvo.ambiguas) linhas.push([null,d.nome,d.motivo,d.horas_aula,null,"Não"]);
+  $("tabela-elegibilidade").replaceChildren(linhas.length ? tabela(
+    ["Selecionar","Docente","Classificação","Carga (h/a)","Ajuste","Elegível"],linhas) : no("p","Nenhuma oferta disponível."));
+  form.querySelector("[type=submit]").disabled = !dados.alvo;
 }
 
 function grupoIndicadores(titulo, itens) {
@@ -689,91 +888,167 @@ function grupoIndicadores(titulo, itens) {
   secao.className = "grupo-indicadores";
   const dl = no("dl");
   dl.className = "grid metrics";
-  for (const [nome,valor,nota,denom,etapa] of itens) {
-    const card=no("div");
-    card.className="card";
-    const titulo = no("dt");
-    titulo.append(etapa ? botao(nome,()=>etapa === "inconsistencias" ? selecionar(etapa) : abrirValidacao(etapa)) : no("span",nome));
-    card.append(titulo,no("dd",valor));
-    if (denom) {
-      const barra = no("meter");
-      barra.max = denom;
-      barra.value = valor;
-      barra.setAttribute("aria-label",nome + ": " + fmt(valor) + " de " + fmt(denom));
-      const espaco = no("dd");
-      espaco.className="formula";
-      espaco.append(barra);
-      card.append(espaco);
-    }
+  for (const [nome,valor,nota,acao] of itens) {
+    const card = no("div");
+    card.className = "card";
+    const termo = no("dt");
+    termo.append(acao ? botao(nome,acao) : no("span",nome));
+    card.append(termo,no("dd",valor));
     if (nota) {
-      const p=no("dd",nota); p.className="formula"; card.append(p);
+      const p = no("dd",nota);
+      p.className = "formula";
+      card.append(p);
     }
     dl.append(card);
   }
   secao.append(no("h3",titulo),dl);
   return secao;
 }
+function mostrarProblemasGrade() {
+  const busca = normal($("buscar-problemas").value.trim());
+  const problemas = dados.problemas_grade.filter(p=>normal([p.docente,p.turma,...(p.turmas || [])].join(" ")).includes(busca));
+  $("problemas-grade").replaceChildren(problemas.length ? tabela(["Semestre","Docente ou turma","Ocorrência","Referência"],
+    problemas.map(p=>[p.semestre,[p.docente,p.turma,...(p.turmas || [])].filter(Boolean).join(" · "),
+      p.codigo,p.detalhe || p.faixas?.map(f=>f.join("–")).join(" / ") ||
+      [p.dia,p.inicio,p.fim,p.captura_id && "Captura "+p.captura_id].filter(Boolean).join(" ")])) :
+    no("p","Nenhuma divergência encontrada para esta pesquisa."));
+}
+function abrirDiagnostico(nome) {
+  selecionar("diagnostico");
+  $("detalhes-grades").open = true;
+  $("buscar-problemas").value = nome;
+  mostrarProblemasGrade();
+}
+function mostrarPendenciasAutoria() {
+  const destino = $("grupos-pendencias-autoria");
+  const abertos = new Set([...destino.querySelectorAll("details[open]")].map(d=>d.dataset.chave));
+  const grupos = new Map();
+  for (const aula of dados.pendencias_autoria) {
+    const chave = JSON.stringify([aula.docente_id || normal(aula.docente),aula.codigo]);
+    if (!grupos.has(chave)) grupos.set(chave,[]);
+    grupos.get(chave).push(aula);
+  }
+  const total = dados.pendencias_autoria.length;
+  $("contagem-pendencias-autoria").textContent = total ?
+    fmt(total)+" aulas em "+fmt(grupos.size)+" grupos." : "Nenhuma aula com autoria pendente.";
+  destino.replaceChildren(...[...grupos].sort((a,b)=>b[1].length-a[1].length).map(([chave,aulas])=>{
+    const grupo = no("details"), a = aulas[0];
+    grupo.className = "card stack";
+    grupo.dataset.chave = chave;
+    grupo.open = abertos.has(chave);
+    grupo.append(no("summary",(a.docente || "Sem autoria identificada")+" · "+a.causa+" · "+fmt(aulas.length)+" aulas"));
+    const semestres = new Map();
+    for (const aula of aulas) semestres.set(aula.semestre,(semestres.get(aula.semestre) || 0)+1);
+    grupo.append(no("p",[...semestres].sort(([s],[t])=>compararTexto(s,t)).map(([s,n])=>s+" ("+fmt(n)+")").join(" · ")));
+    const acoes = no("div");
+    acoes.className = "botoes";
+    const rotulos = {identidade:"Revisar identidade",periodos:"Revisar atuação",regras:"Revisar regras de correção",
+      transferencia:"Revisar transferência com evidência"};
+    if (a.acao === "identidade" || a.acao === "periodos") {
+      acoes.append(botao(rotulos[a.acao],()=>abrirValidacao(a.acao,a.docente || "")));
+      const docente = dados.docentes.find(d=>d.id===a.docente_id);
+      if (docente) acoes.append(botao("Consultar cadastro",()=>consultarCadastro(docente)));
+    } else if (a.acao === "regras") {
+      acoes.append(botao(rotulos.regras,()=>selecionar("regras")));
+    } else {
+      const porOrigem = new Map();
+      for (const aula of aulas) {
+        const nome = aula.docente_original || "";
+        if (!porOrigem.has(nome)) porOrigem.set(nome,[]);
+        porOrigem.get(nome).push(aula);
+      }
+      for (const [nome,itens] of porOrigem) {
+        const texto = porOrigem.size === 1 ? rotulos.transferencia :
+          rotulos.transferencia+" · "+(nome || "Sem nome na origem");
+        acoes.append(botao(texto,()=>abrirTransferenciaSelecionada(itens)));
+      }
+    }
+    grupo.append(acoes,tabela(["Semestre","Turma","Disciplina","Dia e horário","Docente original no SADHI",
+      "Autoria corrigida","Motivo da pendência","Ação recomendada"],
+      aulas.map(aula=>[aula.semestre,aula.turma,aula.disciplina,faixaOc(aula),aula.docente_original,
+        aula.docente_corrigido,aula.motivo,rotulos[aula.acao]])));
+    return grupo;
+  }));
+}
 function mostrarPainel() {
   const semestres = Object.entries(dados.controle);
-  const soma = (campo) => semestres.reduce((n,[,c]) => n + (c[campo] || 0),0);
-  const total = soma("aulas_validadas");
-  const q = dados.qualidade, e = dados.elegibilidade;
-  const ic = dados.coberturas[3], res = dados.coberturas[4];
-  const validadas = soma("grades_validadas"), identificadas = soma("capturadas");
-  const pct = (n,d) => d ? fmt(100*n/d)+"%" : "—";
-  $("fonte-alvo").textContent = dados.ofertas_alvo.docentes ?
-    fmt(dados.ofertas_alvo.docentes)+" docentes nas disciplinas já importadas · "+fmt(dados.ofertas_alvo.carga)+
-      " h/a a alocar · "+fmt(dados.ofertas_alvo.ambiguas.length)+" nomes ambíguos." :
-    "O semestre selecionado não tem disciplinas importadas no banco de ofertas.";
-  const base = grupoIndicadores("Base histórica",[
-    ["Semestres coletados",semestres.filter(([,c])=>c.paginas_brutas>0).length,"Páginas oficiais arquivadas.",semestres.length],
-    ["Semestres com validação",semestres.filter(([,c])=>c.grades_validadas>0).length,
-      "Com pelo menos uma turma validada.",semestres.length],
-    ["Semestres validados no acervo",semestres.filter(([,c])=>c.capturadas>0 && c.grades_validadas===c.capturadas
-        && !c.pendencias_validacao).length,
-      "Todas as turmas identificadas foram validadas. A coleta ainda pode ter turmas faltantes.",semestres.length],
-    ["Aulas oficiais preservadas",total,"Posições alocadas por turma."],
-    ["Completude das grades importadas",validadas,fmt(validadas)+" de "+fmt(identificadas)+" turmas identificadas e validadas.",identificadas],
+  const importados = semestres.filter(([,c])=>c.paginas_brutas > 0);
+  const soma = campo => semestres.reduce((n,[,c])=>n + c[campo],0);
+  const a = dados.acervo, e = dados.elegibilidade, q = dados.qualidade;
+  const abrir = secao => ()=>selecionar(secao);
+  const validar = etapa => ()=>abrirValidacao(etapa,"");
+  const acoes = {identidade:"Revisar identidade",periodos:"Revisar atuação",esquemas:"Revisar esquema",
+    diagnostico:"Conferir sobreposições e faixas"};
+  $("atalhos-acervo").replaceChildren(...[
+    ["Ver grades por turma","turma"],["Ver grades por docente","docente"],
+    ["Cadastro de docentes","cadastro"],["Validação histórica","validacao-historica"],
+    ["Inconsistências","inconsistencias"]
+  ].map(([nome,secao])=>botao(nome,abrir(secao))));
+  const base = grupoIndicadores("Acervo",[
+    ["Semestres importados",importados.length,null,abrir("importacoes")],
+    ["Período disponível",importados.length ? importados[0][0]+" a "+importados.at(-1)[0] : "Sem importações"],
+    ["Grades de turmas armazenadas",soma("capturadas"),fmt(soma("grades_validadas"))+" com carga alocada conferida.",abrir("turma")],
+    ["Aulas preservadas",soma("aulas_validadas"),"Posições de aula preservadas nas grades por turma.",abrir("turma")],
   ]);
-  base.append(tabela(["Semestre","Turmas identificadas","Turmas validadas","Carga oficial (h/a)"],
-    semestres.map(([s,c])=>[s,c.capturadas,c.grades_validadas,c.aulas_validadas])));
+  const situacao = tabela(["Semestre","Importação de grades","Conferência das cargas","Atribuições com atuação confirmada"],
+    semestres.map(([s,c])=>[
+      s,c.paginas_brutas ? fmt(c.capturadas)+" grades armazenadas" : "Sem páginas importadas",
+      c.capturadas ? fmt(c.grades_validadas)+" de "+fmt(c.capturadas)+" grades conferidas" : "Sem grades para conferir",
+      fmt(c.validacao_temporal?.validada || 0)+" de "+fmt(c.aulas_validadas - (c.validacao_temporal?.generico_excluido || 0)),
+    ]));
+  situacao.classList.add("tabela-acervo");
+  base.append(no("h3","Importação e conferência por semestre"),situacao);
   $("indicadores").replaceChildren(base,
     grupoIndicadores("Qualidade dos dados",[
-      ["Atribuições com identidade confirmada",q.identificadas,"Evidência de identidade; rótulos e IDs internos isolados não bastam.",total-q.genericas,"identidade"],
-      ["Atribuições temporalmente validadas",q.validadas,"Período de atuação confirmado, sem exigir esquema apurável.",total-q.genericas,"periodos"],
-      ["Atribuições pendentes de validação",q.pendentes,"Não classificadas como válidas; podem incluir autoria desconhecida.",total-q.genericas,"periodos"],
-      ["Cobertura dos esquemas semanais",dados.cobertura_esquemas.numerador,
-        "Horários distintos apuráveis entre os temporalmente validados.",dados.cobertura_esquemas.denominador,"esquemas"],
-      ["Atribuições genéricas",q.genericas,"Preservadas nas turmas e excluídas da elegibilidade."],
-      ["Autoria desconhecida",q.desconhecidas,"Atribuições sem autoria na visão corrigida."],
-    ]),
-    grupoIndicadores("Inconsistências e correções",[
-      ["Inconsistências temporais conhecidas",ic.numerador,fmt(ic.numerador)+"/"+fmt(total)+" da base oficial ("+
-        pct(ic.numerador,total)+"); "+fmt(ic.numerador)+"/"+fmt(ic.denominador)+" das originais classificadas ("+
-        pct(ic.numerador,ic.denominador)+")."],
-      ["Inconsistências resolvidas",res.numerador,"Destino temporalmente validado.",res.denominador],
-      ["Inconsistências pendentes",res.denominador-res.numerador,"Inconsistências temporais conhecidas ainda sem resolução.",null,"inconsistencias"],
-      ["Pares de regras conflitantes",dados.conflitos_regras.length,"Contagem de pares de regras, em vez de aulas."],
-      ["Taxa de resolução",pct(res.numerador,res.denominador),fmt(res.numerador)+"/"+fmt(res.denominador)+" inconsistências conhecidas."],
-    ]),
-    grupoIndicadores("Elegibilidade ao escalonamento · "+dados.alvo,[
-      ["Participantes nas disciplinas",e.participantes,"Docentes com carga positiva no banco do semestre-alvo."],
-      ["Elegíveis após ajustes",e.elegiveis,"Docentes reais participantes após revisão da elegibilidade.",null,"elegibilidade"],
-      ["Com histórico disponível",e.com_historico,"Entre os elegíveis, antes do semestre-alvo.",e.elegiveis],
-      ["Com histórico validado",e.validados,"Entre os elegíveis, com atuação confirmada.",e.elegiveis,"periodos"],
-      ["Com esquema apurável",e.esquema_apuravel,"Entre os elegíveis, com carga crítica calculável.",e.elegiveis,"esquemas"],
-      ["Com horários críticos",e.criticos,"Pelo menos uma ocorrência apurada.",e.esquema_apuravel],
-      ["Com histórico insuficiente",e.insuficientes,"Sem índice crítico calculável.",e.elegiveis,"periodos"],
+      ["Docentes com cadastro confirmado",a.docentes_confirmados,"Docentes históricos identificados no acervo.",validar("identidade")],
+      ["Docentes com período de atuação confirmado",a.docentes_periodo_confirmado,
+        "Pelo menos um semestre de atuação confirmado." + (a.atuacao_sem_identidade ?
+          " Identidades ainda por confirmar nesse grupo ("+fmt(a.atuacao_sem_identidade)+")." : ""),validar("periodos")],
+      ["Aulas com autoria pendente de confirmação",a.autoria_pendente,"Ver aulas agrupadas por docente e motivo.",abrir("pendencias-autoria")],
+      ["Aulas com atribuições incompatíveis com o período de atuação",a.fora_periodo,"Casos ainda incompatíveis na visão corrigida.",()=>abrirOcorrencias("pendente")],
+      ["Correções realizadas",a.aulas_corrigidas,"Aulas alcançadas pelas regras de correção vigentes.",abrir("regras")],
+      ["Inconsistências identificadas",a.inconsistencias,null,()=>abrirOcorrencias("todas")],
+      ["Inconsistências resolvidas",a.resolvidas,null,()=>abrirOcorrencias("resolvida")],
+      ["Inconsistências pendentes",a.pendentes,null,()=>abrirOcorrencias("pendente")],
     ]));
+  $("fonte-alvo").textContent = dados.alvo ?
+    fmt(dados.ofertas_alvo.carga)+" h/a a alocar · "+fmt(dados.ofertas_alvo.ambiguas.length)+" nomes ambíguos nas ofertas." :
+    "Importe disciplinas com carga a alocar para selecionar um semestre.";
+  $("prioridades-indicadores").replaceChildren(grupoIndicadores("Participação e histórico",[
+    ["Docentes reais participantes",e.participantes_reais,null,validar("elegibilidade")],
+    ["Elegíveis para o escalonamento",e.elegiveis,null,validar("elegibilidade")],
+    ["Com identidade histórica conciliada",e.conciliados,null,validar("identidade")],
+    ["Com horários críticos apuráveis",e.esquema_apuravel,"Inclui docentes com resultado zero.",validar("esquemas")],
+    ["Com pelo menos um horário crítico",e.criticos],
+  ]));
   mostrarRanking();
-  $("ranking-insuficientes").replaceChildren(tabela(
-    ["Docente","Semestres com histórico","Semestres validados","Esquemas na carga validada","Pendência"],
-    dados.insuficientes.map(r=>[r.nome,r.historico,r.validados,Object.entries(r.status_esquemas)
-      .map(([k,v])=>k+": "+v).join(", ")||"—",r.pendencia])));
+  $("ranking-insuficientes").replaceChildren(dados.insuficientes.length ? tabela(
+    ["Docente","Situação","Semestres apurados","Horários críticos apurados","Próximo passo"],
+    dados.insuficientes.map(r=>{
+      const links = no("div");
+      links.className = "botoes";
+      for (const etapa of r.acoes) {
+        links.append(botao(acoes[etapa],()=>etapa === "diagnostico" ? abrirDiagnostico(r.nome) : abrirValidacao(etapa,r.nome)));
+      }
+      if (!r.acoes.length && !r.historico) links.append(no("span","Sem registros na janela do acervo"));
+      return [r.nome,r.pendencia,r.apurados,r.criticos_total,links];
+    })) : no("p","Nenhuma pendência ou resultado zero para exibir."));
+  $("metricas-tecnicas").replaceChildren(tabela(["Indicador","Contagem","Percentual","Cálculo","Interpretação"],
+    dados.coberturas.map(c=>[c.nome,fmt(c.numerador)+" / "+fmt(c.denominador),
+      c.denominador ? fmt(100*c.numerador/c.denominador)+"%" : null,c.formula,c.descricao])),
+    tabela(["Atribuições com identidade confirmada","Atribuições temporalmente validadas","Pendentes de validação temporal",
+      "Genéricas","Sem autoria na visão corrigida","Pares de regras conflitantes"],[
+      [q.identificadas,q.validadas,q.pendentes,q.genericas,q.desconhecidas,dados.conflitos_regras.length]
+    ]));
+  mostrarProblemasGrade();
+  $("fonte-funil").textContent = dados.alvo ? "Horários distintos por docente ou rótulo antes de "+dados.alvo+
+    ". A ocupação inicial considera aulas com autoria e exclui registros genéricos." : "Sem semestre com ofertas disponíveis.";
   $("funil").replaceChildren(tabela(["Etapa","Docentes","h/a distintas","Docentes excluídos na etapa","h/a excluídas na etapa"],
     dados.funil.map(f=>[f.etapa,f.docentes,f.horas,f.docentes_excluidos,f.horas_excluidas])));
-  $("controle").replaceChildren(tabela(["Semestre","Páginas brutas","Turmas validadas","Aulas","Com temporalidade validada","Pendências"],
-    semestres.map(([s,c])=>[s,c.paginas_brutas,c.grades_validadas,c.aulas_validadas,c.validacao_temporal?.validada ?? 0,c.pendencias_validacao])));
+  $("controle").replaceChildren(tabela(["Semestre","Páginas arquivadas","Grades armazenadas","Cargas alocadas conferidas",
+    "Aulas preservadas","Grades com diferença entre carga nominal e alocada","Páginas ou grades a revisar"],
+    semestres.map(([s,c])=>[s,c.paginas_brutas,c.capturadas,c.grades_validadas,c.aulas_validadas,
+      c.divergencias.carga_nominal_difere_alocadas || 0,c.pendencias_validacao])));
   $("auditoria").replaceChildren(tabela(["Revisão","Data (UTC)","Operação","Valores gravados"],
     dados.auditoria.map(r=>[r.id,r.criada_em,r.operacao,(() => {
       const link = no("a","Ver JSON");link.href="/api/auditoria/"+r.id;link.target="_blank";link.rel="noopener";return link;
@@ -781,7 +1056,17 @@ function mostrarPainel() {
   $("desfazer").disabled = !dados.desfazivel;
 }
 async function carregar() {
-  dados = await api("/api/estado?alvo="+encodeURIComponent(alvo));
+  const caminho = "/api/estado";
+  try {
+    dados = await api(alvo ? caminho+"?alvo="+encodeURIComponent(alvo) : caminho);
+  } catch (erro) {
+    if (!alvo || erro.status !== 400) throw erro;
+    dados = await api(caminho);
+  }
+  alvo = dados.alvo;
+  if (alvo) sessionStorage.setItem("semestre-alvo-ifrn",alvo);
+  else sessionStorage.removeItem("semestre-alvo-ifrn");
+  $("alvo").disabled = !dados.opcoes_alvo.length;
   $("alvo").replaceChildren(...dados.opcoes_alvo.map(s=>new Option(s)));
   $("alvo").value = dados.alvo;
   const semestre = $("semestre").value;
@@ -789,9 +1074,11 @@ async function carregar() {
   $("semestre").value = semestre;
   mostrarDocentes();
   mostrarValidacao();
+  mostrarElegibilidade();
   mostrarRegras();
   preencherTransferencia();
   mostrarOcorrencias();
+  mostrarPendenciasAutoria();
   mostrarPainel();
   selecionar(aba, true);
 }
@@ -817,6 +1104,24 @@ function mostrarConflito(pedido, erro) {
     previsualizar({...pedido, [pedido.tipo === "transferencia" ? "substituir" : "remover"]:
       marcadas.filter(c => c.checked).map(c => c.value)})));
 }
+function resumoLote(lote, aulas, bloqueado) {
+  const secao = no("section");
+  secao.className = "stack";
+  secao.append(tabela(["Seleção","Quantidade ou alcance"],[
+    ["Docentes selecionados",lote.docentes],["Semestres selecionados",lote.semestres.join(", ")],
+    ["Períodos selecionados para atualização",lote.registros],
+    ...(lote.novas_confirmacoes == null ? [] : [["Períodos que passarão a ter atuação confirmada",lote.novas_confirmacoes]]),
+    ["Aulas afetadas",aulas ?? "Aguardando resolução dos conflitos"],
+    ["Avisos e conflitos",lote.avisos.length]
+  ]));
+  if (lote.avisos.length) {
+    secao.append(no("p",bloqueado ? "Ajuste a seleção ou revise o vínculo e as correções no cadastro para continuar." :
+      "Confira os registros anteriores que serão substituídos antes de confirmar."));
+    secao.append(tabela(["Docente","Semestre","Ocorrência","Efeito"],
+      lote.avisos.map(a=>[a.docente,a.semestre,a.motivo,a.bloqueante ? "Bloqueia a operação" : "Aviso de substituição"])));
+  }
+  return secao;
+}
 async function previsualizar(pedido) {
   if (ocupada) return;
   ocupada = true;
@@ -827,13 +1132,19 @@ async function previsualizar(pedido) {
     pedidoPrevia = pedido;
     $("conflitos").replaceChildren();
     $("transferencia-avisos").replaceChildren();
-    $("impacto").replaceChildren(no("p",r.operacao),
-      tabela(["Indicador","Impacto"],[
+    $("confirmar-previa").hidden = false;
+    $("impacto").replaceChildren(no("p",r.operacao));
+    if (r.lote_validacao) $("impacto").append(resumoLote(r.lote_validacao,r.aulas,false));
+    else $("impacto").append(tabela(["Indicador","Impacto"],[
         ["Aulas afetadas",r.aulas],["Semestres com aulas afetadas",r.semestres.join(", ") || "Nenhum nas capturas atuais"],
         ["Atribuições validadas, antes → depois",r.validas_antes + " → " + r.validas_depois],
         ["Críticos apuráveis, antes → depois",fmt(r.criticos_antes) + " → " + fmt(r.criticos_depois)]
       ]),
       no("p","A prévia usa as capturas locais atuais. Regras gravadas também serão aplicadas às capturas futuras."));
+    if (pedido.tipo === "corrigir_esquema") {
+      const tipos = Object.fromEntries(dados.opcoes_esquema);
+      $("impacto").prepend(no("p","Novo esquema: "+tipos[pedido.valor]+". A classificação anterior permanece na auditoria."));
+    }
     if (r.validacao) {
       const [antes,depois] = r.validacao;
       $("impacto").append(tabela(["Validação","Antes","Depois"],
@@ -847,6 +1158,12 @@ async function previsualizar(pedido) {
     $("estado").textContent = "";
   } catch (erro) {
     $("estado").textContent = erro.message;
+    if (erro.lote_validacao) {
+      $("confirmar-previa").hidden = true;
+      $("impacto").replaceChildren(no("p",erro.message),resumoLote(erro.lote_validacao,null,true));
+      $("previa").returnValue = "";
+      $("previa").showModal();
+    }
     if (pedido.tipo === "regra" && erro.conflitos || pedido.tipo === "transferencia" && erro.transferencia) {
       mostrarConflito(pedido,erro);
     }
@@ -868,9 +1185,11 @@ async function gravar(path, body) {
       atribuicoesMarcadas.clear();
       $("transferir").reset();
     }
-    if (aba === "validacao-historica") {
-      selecaoValidacao.clear();
-      candidatosMarcados.clear();
+    if (aba === "validacao-historica" && etapaValidacao !== "esquemas") {
+      const estado = validacao[etapaValidacao];
+      estado.docentes.clear();
+      estado.form.elements.fonte.value = "";
+      estado.form.elements.observacoes.value = "";
     }
     await carregar();
     $("estado").textContent = "Alteração gravada. Grades e indicadores atualizados.";
@@ -891,10 +1210,9 @@ $("lote").addEventListener("submit", e => {
   const evidencia=valor(f,"evidencia"), inicio=valor(f,"inicio"), fim=valor(f,"fim");
   if (evidencia && Object.keys(campos).length) campos.evidencia=evidencia;
   const periodo=inicio || fim ? {inicio,fim,evidencia} : null;
-  const classe=valor(f,"classificacao"), ajuste=valor(f,"ajuste_alvo");
+  const classe=valor(f,"classificacao");
   if (classe) campos.classificacao=classe;
   const op={tipo:"lote",ids:[...marcados],campos,periodo};
-  if (ajuste) op.ajuste_alvo=ajuste==="auto" ? null : ajuste==="sim";
   previsualizar(op);
 });
 $("confirmar-2023").addEventListener("click", () => {
@@ -921,25 +1239,25 @@ $("form-novo-docente").addEventListener("submit", e => {
   const campos=["nome","id_sadhi","ingresso","saida","situacao","observacoes","evidencia"];
   const docente=Object.fromEntries(campos.map(k => [k,valor(f,k) || null]));
   docente.aliases=valor(f,"aliases").split(",").map(v=>v.trim()).filter(Boolean);
-  const elegivel=valor(f,"elegivel_escalonamento");
-  docente.elegivel_escalonamento=elegivel ? elegivel==="sim" : null;
   $("cadastro-manual").close();
   previsualizar({tipo:"novo_docente",docente});
 });
-$("transferir-selecao").addEventListener("click", () => {
-  const linhas=filtrarOcorrencias().filter(r=>atribuicoesMarcadas.has(r.chave_atribuicao));
-  const origens=new Set(linhas.map(r=>r.docente_original));
+function abrirTransferenciaSelecionada(linhas) {
+  const origens=new Set(linhas.map(r=>r.docente_original || ""));
   if (origens.size!==1) {
-    $("estado").textContent="Selecione atribuições de um único docente de origem.";
+    $("estado").textContent="Selecione aulas de um único docente ou somente aulas sem autoria.";
     return;
   }
   selecaoExata=linhas.map(r=>r.chave_atribuicao);
   const f=$("transferir"), semestres=linhas.map(r=>r.semestre).sort();
-  f.elements.origem.value=linhas[0].docente_original;
+  f.elements.origem.value=linhas[0].docente_original || "";
   f.elements.semestre_inicio.value=semestres[0];
   f.elements.semestre_fim.value=semestres.at(-1);
-  opcoesTransferencia();
+  preencherTransferencia();
   selecionar("transferencias");
+}
+$("transferir-selecao").addEventListener("click",()=>{
+  abrirTransferenciaSelecionada(filtrarOcorrencias().filter(r=>atribuicoesMarcadas.has(r.chave_atribuicao)));
 });
 $("limpar-atribuicoes").addEventListener("click", () => {
   selecaoExata=[];
@@ -969,6 +1287,8 @@ $("desfazer").addEventListener("click", () => {
   if (dados?.desfazivel && confirm("Desfazer a última operação efetiva do cadastro?")) gravar("/api/desfazer",{revisao:dados.revisao});
 });
 for (const id of ["pesquisa","situacao","semestre","pendencias"]) $(id).addEventListener("input",mostrarDocentes);
+$("revisar-sem-autoria").addEventListener("click",()=>abrirOcorrencias("sem_autoria"));
+$("buscar-problemas").addEventListener("input",mostrarProblemasGrade);
 $("buscar-ocorrencias").addEventListener("input",atualizarFiltrosOc);
 $("tamanho-ocorrencias").addEventListener("change",atualizarFiltrosOc);
 for (const b of $("categorias-ocorrencias").querySelectorAll("button")) {
@@ -999,52 +1319,38 @@ $("alvo").addEventListener("change",()=>{
   sessionStorage.setItem("semestre-alvo-ifrn",alvo);
   carregar().catch(e=>$("estado").textContent=e.message);
 });
-$("selecionar-candidatos").addEventListener("click",()=>{
-  candidatosExibidos.forEach(c=>candidatosMarcados.add(c.id));
-  mostrarCandidatos();
+const filtrosEsquemas = $("filtros-esquemas");
+opcoes(filtrosEsquemas.elements.situacao,{"":"Todas",revisar:"A revisar",...statusEsquema},"revisar");
+filtrosEsquemas.elements.situacao.value = "revisar";
+filtrosEsquemas.addEventListener("submit",e=>e.preventDefault());
+filtrosEsquemas.addEventListener("input",()=>{if (dados) mostrarEsquemas();});
+$("cancelar-esquema").addEventListener("click",()=>$("corrigir-esquema").close());
+$("form-corrigir-esquema").addEventListener("submit",e=>{
+  e.preventDefault();
+  const form = e.currentTarget;
+  $("corrigir-esquema").close();
+  previsualizar({tipo:"corrigir_esquema",id:esquemaEmEdicao.id,semestre:esquemaEmEdicao.semestre,
+    valor:form.elements.valor.value,...fonteDaInformacao(form)});
 });
-$("confirmar-candidatos").addEventListener("click",()=>{
-  previsualizar({tipo:"confirmar_identidades",ids:[...candidatosMarcados]});
-});
-for (const b of $("etapas-validacao").querySelectorAll("button")) {
+montarValidacao();
+for (const [i, b] of abasValidacao.entries()) {
   b.addEventListener("click",()=>abrirValidacao(b.dataset.etapa));
-}
-for (const [id,evento] of [["buscar-validacao","input"],["situacao-central","change"]]) {
-  $(id).addEventListener(evento,()=>{selecaoValidacao.clear(); candidatosMarcados.clear(); mostrarValidacao();});
+  b.addEventListener("keydown",e=>{
+    const n = abasValidacao.length;
+    const teclas = {ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1};
+    if (!Object.hasOwn(teclas,e.key)) return;
+    e.preventDefault();
+    const destino = abasValidacao[teclas[e.key]];
+    abrirValidacao(destino.dataset.etapa);
+    destino.focus();
+  });
 }
 $("desfazer-validacao").addEventListener("click",()=>$("desfazer").click());
-$("selecionar-validacao").addEventListener("click",()=>{
-  const soCelulas = etapaValidacao === "periodos" && $("situacao-central").value;
-  for (const k of registrosValidacao) {
-    if (etapaValidacao !== "periodos" || k.includes("|") === Boolean(soCelulas)) selecaoValidacao.set(k,true);
-  }
-  mostrarValidacao();
-});
-$("limpar-validacao").addEventListener("click",()=>{selecaoValidacao.clear(); mostrarValidacao();});
-$("janela-validacao").addEventListener("click",()=>{
-  const f = $("validar-lote");
-  f.elements.desde.selectedIndex = 0;
-  f.elements.ate.selectedIndex = f.elements.ate.length - 1;
-});
-$("validar-lote").addEventListener("submit",e=>{
+$("form-elegibilidade").addEventListener("submit",e=>{
   e.preventDefault();
-  const f = e.currentTarget, chaves = [...selecaoValidacao.keys()], escolha = valor(f,"valor");
-  if (etapaValidacao === "elegibilidade") {
-    previsualizar({tipo:"lote",ids:chaves,ajuste_alvo:escolha === "auto" ? null : escolha === "sim"});
-    return;
-  }
-  const inicio = valor(f,"desde"), fim = valor(f,"ate");
-  if (etapaValidacao === "periodos" && inicio > fim && chaves.some(k=>!k.includes("|"))) {
-    $("estado").textContent = "O semestre inicial excede o final.";
-    return;
-  }
-  const intervalo = Object.keys(dados.controle).filter(s=>inicio <= s && s <= fim);
-  const celulas = chaves.flatMap(k=>{
-    const [id,semestre] = k.split("|");
-    return (semestre ? [semestre] : intervalo).map(s=>({id,semestre:s}));
-  });
-  previsualizar({tipo:etapaValidacao === "periodos" ? "validar_periodos" : "validar_esquemas",
-    celulas,valor:escolha,evidencia:valor(f,"evidencia")});
+  const escolha = valor(e.currentTarget,"valor");
+  const ids = new FormData(e.currentTarget).getAll("docente");
+  previsualizar({tipo:"lote",ids,ajuste_alvo:escolha === "auto" ? null : escolha === "sim"});
 });
 $("lote").elements.classificacao.append(...Object.entries(classesDoc).map(([k,n])=>new Option(n,k)));
 carregar().catch(e => $("estado").textContent=e.message);

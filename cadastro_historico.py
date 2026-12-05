@@ -5,14 +5,14 @@ from pathlib import Path
 
 from avaliar_grade import percentual
 from historico_docentes import indice_semestre, limites_faixa, normalizar_dia
-from validar_historico import chave_nome
+from validar_historico import POSICOES_CRITICAS, ROTULOS_ESQUEMAS, chave_nome
 
 PADRAO = Path("dados/cadastro_docentes.json")
 ESTADOS_MATRIZ = {"atuacao", "fora", "afastamento", "pendente", "conflito"}
-ESQUEMAS_REVISAO = {"segunda-quarta", "quarta-sexta", "outro", "indefinido"}
+ESQUEMAS_REVISAO = frozenset(ROTULOS_ESQUEMAS)
 INVALIDAS = {"fora_atuacao", "afastamento", "periodo_conflitante", "antes_ingresso", "depois_saida", "identidade_ambigua", "correcoes_conflitantes"}
 CLASSIFICACOES = {"real", "historico", "generico", "provisorio", "desconhecida"}
-CAMPOS_TOTAIS = ("chegada_antecipada", "saida_tardia", "saida_noturna")
+CAMPOS_TOTAIS = tuple(POSICOES_CRITICAS)
 
 
 def obrigatorio(registro, campo):
@@ -102,7 +102,7 @@ def validar_cadastro(dados):
         ids.add(identificador)
         obrigatorio(c, "justificativa")
         obrigatorio(c, "evidencia")
-        if not c.get("nome_original") and not c.get("id_sadhi_original"):
+        if not any(c.get(k) for k in ("nome_original", "id_sadhi_original", "atribuicoes")):
             raise ValueError("A correção precisa identificar o docente originalmente exibido.")
         limites(obrigatorio(c, "semestre_inicio"), obrigatorio(c, "semestre_fim"))
         if c.get("dia"):

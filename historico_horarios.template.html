@@ -20,7 +20,12 @@ thead th {background:#e6efe8}
 .semana th:first-child {width:7rem}
 .semana td p {margin:.15rem 0;overflow-wrap:anywhere}
 .semana strong {display:block}
-.critico {background:#fff0d8;border-left:3px solid #a25a19}
+.horario-regular {background:#f4f6f5;border-left:3px solid #66756d}
+.horario-chegada_antecipada {background:#fff0d8;border-left:3px solid #a25a19}
+.horario-saida_tardia {background:#e5f1f9;border-left:3px solid #24648b}
+.horario-saida_noturna {background:#efe9f9;border-left:3px solid #68409a}
+.legenda-horarios {display:flex;flex-wrap:wrap;gap:.5rem;padding:0;list-style:none}
+.legenda-horarios li {padding:.35rem .55rem}
 .lado-a-lado {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,28rem),1fr));gap:1rem}
 .bar {width:9rem;max-width:100%;accent-color:var(--green)}
 .inconsistente {border-left:3px solid #a33128;background:#fff1ee}
@@ -62,6 +67,7 @@ body[data-gestao="web"][data-modo="turma"] #longitudinal {display:none !importan
   <button type="button" id="imprimir">Imprimir grades</button>
 </div>
 <p id="estado" aria-live="polite"></p>
+<div id="legenda-criticos" aria-label="Legenda dos horários por docente"></div>
 <div id="conteudo-grades" class="lado-a-lado"></div>
 </section>
 <section id="longitudinal" class="card"><h2>Histórico individual</h2><div id="serie"></div></section>
@@ -135,6 +141,13 @@ $("fonte").textContent = oficial
 const DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"];
 const TURNOS = ["manhã", "tarde", "noite", ""];
 const CRITICOS = {chegada_antecipada: "Chegada antecipada", saida_tardia: "Saída tardia", saida_noturna: "Saída noturna"};
+const LEGENDA_HORARIOS = {
+  chegada_antecipada: "Manhã no primeiro dia do bloco",
+  saida_tardia: "Fim da tarde no último dia do bloco",
+  saida_noturna: "Noite no último dia do bloco",
+  regular: "Aula fora das posições críticas de um esquema apurável"
+};
+const nomeEsquema = esquema => dados.rotulos_esquemas?.[esquema] ?? esquema;
 const comp = (a, b) => a.localeCompare(b, "pt-BR");
 const numero = new Intl.NumberFormat("pt-BR", {maximumFractionDigits: 2});
 const fmt = v => v == null ? "—" : typeof v === "number" ? numero.format(v) : v;
@@ -210,7 +223,7 @@ function listar() {
   mostrar();
 }
 
-function tituloGrade(a, modo) {
+function tituloGrade(a, classificarHorarios) {
   const bloco = texto("p");
   bloco.append(texto("strong", a.disciplina || "Disciplina não informada"), texto("span", a.docente || (a.docente_original ? "Autoria histórica desconhecida" : "Docente não informado"), "rotulo"));
   if (a.turmas.length) bloco.append(texto("span", a.turmas.map(t => t.nome).join(" / "), "rotulo"));
@@ -220,9 +233,10 @@ function tituloGrade(a, modo) {
       bloco.classList.add("inconsistente");
     }
   }
-  if (modo === "docente" && a.categoria_critica) {
-    bloco.classList.add("critico");
-    bloco.append(texto("span", CRITICOS[a.categoria_critica], "rotulo"));
+  if (classificarHorarios) {
+    const categoria = a.categoria_critica || "regular";
+    bloco.classList.add("horario-"+categoria);
+    bloco.append(texto("span", CRITICOS[categoria] || "Horário regular", "rotulo"));
   }
   return bloco;
 }
@@ -259,8 +273,13 @@ function grade(s, modo, chave) {
     const avisos = (dados.divergencias_turmas || []).filter(d => d.semestre === s && d.turma === turma.nome);
     if (avisos.length) secao.append(texto("p", avisos.length + " divergência(s) ou pendência(s) registrada(s)."));
   }
-  if (registro) secao.append(texto("p", "Esquema " + registro.esquema + " · " + registro.status_esquema +
-    " | Identidade: " + registro.identidade.replaceAll("_", " ")));
+  if (registro) {
+    const esquema = registro.status_esquema === "candidato" && registro.esquemas_candidatos?.length ?
+      registro.esquemas_candidatos.map(nomeEsquema).join(" / ") : nomeEsquema(registro.esquema);
+    secao.append(texto("p", "Esquema " + esquema + " · " + registro.status_esquema +
+      " | Identidade: " + registro.identidade.replaceAll("_", " ")));
+    if (registro.criticos == null) secao.append(texto("p", "Horários críticos sem apuração neste semestre."));
+  }
   for (const turno of TURNOS) {
     const aulas = slots.filter(a => a.turno === turno);
     const linhas = new Map((turma?.faixas ?? dados.horarios[s] ?? []).filter(f => f.turno === turno)
@@ -274,7 +293,7 @@ function grade(s, modo, chave) {
       (f.posicao ? f.posicao + " · " : "") + f.inicio + "–" + f.fim,
       ...colunas.map(d => {
         const grupo = texto("div");
-        grupo.append(...aulas.filter(a => idFaixa(a) === idFaixa(f) && a.dia === d).map(a => tituloGrade(a, modo)));
+        grupo.append(...aulas.filter(a => idFaixa(a) === idFaixa(f) && a.dia === d).map(a => tituloGrade(a, registro?.criticos != null)));
         return grupo;
       }),
     ]), "semana"));
@@ -315,7 +334,7 @@ function mostrarSerie(modo, chave) {
   const maxCriticos = Math.max(1, ...historico.serie.map(r => total(r) ?? 0));
   alvo.append(tabela(["Semestre", "Fonte", "Carga (h/a)", "Esquema", "Chegadas", "Saídas tardias", "Saídas noturnas", "Total crítico"],
     historico.serie.map(r => [r.semestre, r.estado, grafico(r.carga, maxCarga),
-      r.esquema ? r.esquema + " (" + r.status_esquema + ")" : null,
+      r.esquema ? nomeEsquema(r.esquema) + " (" + r.status_esquema + ")" : null,
       ...Object.keys(CRITICOS).map(k => r.criticos?.[k]), grafico(total(r), maxCriticos)])));
   alvo.append(texto("p", historico.semestres_validados + " de " + historico.serie.length +
     " semestres com grade validada. Semestres ausentes ou sem esquema apurável ficam em branco nas contagens críticas."));
@@ -332,6 +351,7 @@ function mostrar() {
   const s = $("semestre").value, modo = $("modo").value, chave = $("recurso").value;
   const cmp = $("comparar").value;
   $("estado").textContent = chave ? estadoSemestre(s) : "Nenhuma grade disponível para a seleção. " + estadoSemestre(s);
+  $("legenda-criticos").hidden = modo !== "docente";
   $("conteudo-grades").replaceChildren();
   if (chave) {
     $("conteudo-grades").append(grade(s, modo, chave));
@@ -506,6 +526,11 @@ $("controle").append(tabela(["Semestre", "Páginas oficiais brutas", "Grades ide
     c.tabelas_interpretadas,c.docentes_por_rotulo,c.docentes_identificados,c.rotulos_turma,
     c.aulas_validadas,c.falhas,c.pendencias_validacao,
     percentual(c.cobertura_esquema_pct), percentual(c.cobertura_temporal_pct)])));
+const legenda = texto("ul", null, "legenda-horarios");
+for (const [categoria, descricao] of Object.entries(LEGENDA_HORARIOS)) {
+  legenda.append(texto("li", (CRITICOS[categoria] || "Horário regular") + " · " + descricao, "horario-"+categoria));
+}
+$("legenda-criticos").append(legenda);
 $("semestre").replaceChildren(...dados.semestres.map(s => new Option(s)));
 $("semestre").value = [...dados.semestres].reverse().find(s => dados.controle[s].capturadas || dados.controle[s].paginas_brutas) ?? dados.semestres.at(-1);
 $("comparar").replaceChildren(new Option("Nenhum", ""), ...dados.semestres.map(s => new Option(s)));

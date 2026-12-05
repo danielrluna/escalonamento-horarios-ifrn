@@ -7,7 +7,7 @@ from itertools import combinations
 from grade_coletiva import TURNOS
 from grade_turma_sadhi import tabelas_visiveis
 from historico_docentes import DIAS_HISTORICOS, limites_faixa, normalizar_dia
-from validar_historico import ESQUEMAS, GENERICO, PREFIXOS, chave_nome, codigo_critico, inferir_esquema
+from validar_historico import ESQUEMAS, GENERICO, POSICOES_CRITICAS, PREFIXOS, chave_nome, classificar_esquema, codigo_critico
 
 CABECALHO_SEMANAL = re.compile(
     r"(.+?)\s+-\s+Carga Horária da Turma no módulo:\s*(\d+) h/a\s*\((\d+) alocadas\)", re.I
@@ -153,8 +153,8 @@ def interpretar_semanal(tabela, indice):
     return aulas, avisos, faixas
 
 
-def conferir_professores(tabela, extraidas):
-    esperadas, observadas, avisos = Counter(), Counter(), []
+def cargas_professores(tabela):
+    esperadas, avisos = Counter(), []
     for linha in tabela[1:]:
         for c in linha:
             partes = c["texto"].splitlines()
@@ -162,6 +162,12 @@ def conferir_professores(tabela, extraidas):
                 esperadas[partes[0].strip(), m[1].strip()] += int(m[2])
             elif partes and "sem professor vinculado" in partes[0].casefold():
                 avisos.append(dict(codigo="disciplina_sem_professor_vinculado", detalhe=partes[0]))
+    return esperadas, avisos
+
+
+def conferir_professores(tabela, extraidas):
+    esperadas, avisos = cargas_professores(tabela)
+    observadas = Counter()
     for a in extraidas:
         observadas[a["docente"], a["disciplina"]] += 1
     esperadas_chave = {(chave_nome(d), chave_nome(c)): (d, c, n) for (d, c), n in esperadas.items()}
@@ -238,9 +244,15 @@ def extrair_paginas(paginas, arquivos):
             raise ValueError(f"{arquivo.name}: informe as turmas da extração conferida.")
         excecoes[captura_id] = registros
     interpretadas = {}
+    nomes_professores = set()
     for captura_id, pagina in paginas.items():
         periodo = pagina["semestre"]
         tabelas = tabelas_visiveis(json.loads(pagina["dados_json"]))
+        for tabela in tabelas:
+            dados = tabela["dados"]
+            if CABECALHO_PROFESSORES.fullmatch(dados[0][0]["texto"].strip()):
+                cargas, _ = cargas_professores(dados)
+                nomes_professores.update(nome for nome, _ in cargas)
         automatico = captura_id not in excecoes
         if automatico:
             registros, reconhecidas, avisos_pagina = interpretar_pagina(tabelas)
@@ -310,7 +322,7 @@ def extrair_paginas(paginas, arquivos):
                 meta["status"] = "incompleta"
                 problemas.append(dict(semestre=periodo, turma=nome, captura_id=captura_id,
                                        codigo="extracao_turma_divergente", detalhe=str(erro)))
-    return aulas, list(turmas.values()), problemas, paginas_revisadas, interpretadas
+    return aulas, list(turmas.values()), problemas, paginas_revisadas, interpretadas, sorted(nomes_professores)
 
 
 def legado_por_nome(banco, periodos):
@@ -399,31 +411,25 @@ def reconstruir_docentes(aulas, banco, periodos, esquemas):
         for a, b in choques:
             problemas.append(dict(semestre=semestre, docente=primeiro["docente"], dia=a[0],
                                    codigo="sobreposicao_docente", faixas=[list(a[1:]), list(b[1:])]))
-        esquemas_candidatos = []
-        if primeiro["generico"]:
-            esquema, status = "indefinido", "indefinido"
-        elif (id_docente, semestre) in esquemas or (primeiro.get("id_cadastro"), semestre) in esquemas:
-            esquema = esquemas.get((primeiro.get("id_cadastro"), semestre), esquemas.get((id_docente, semestre)))
-            status = "confirmado"
-        else:
-            esquema, status, esquemas_candidatos = inferir_esquema(dias)
-        criticos = Counter()
-        for grupo in por_hora.values():
-            for a in grupo:
-                a["categoria_critica"] = codigo_critico(a, esquema)
-            categorias = {a["categoria_critica"] for a in grupo}
-            if len(categorias) == 1:
-                criticos[next(iter(categorias))] += 1
+        registrado = None if primeiro["generico"] else esquemas.get(
+            (primeiro.get("id_cadastro"), semestre), esquemas.get((id_docente, semestre))
+        )
+        esquema, status, esquemas_candidatos = classificar_esquema([] if primeiro["generico"] else dias, registrado)
+        apuravel = esquema in ESQUEMAS and status != "conflitante" and not choques and all(a["posicao"] for a in faixas)
+        criticos = None
+        if apuravel:
+            categorias_por_hora = [{codigo_critico(a, esquema) for a in grupo} for grupo in por_hora.values()]
+            if all(len(categorias) == 1 for categorias in categorias_por_hora):
+                contagem = Counter(next(iter(categorias)) for categorias in categorias_por_hora)
+                criticos = {k: contagem[k] for k in POSICOES_CRITICAS}
+        for a in faixas:
+            a["categoria_critica"] = codigo_critico(a, esquema) if criticos is not None else None
         grades.append(dict(
             semestre=semestre, chave_docente=chave, id_docente=id_docente, docente=primeiro["docente"],
             id_cadastro=primeiro.get("id_cadastro"),
             generico=primeiro["generico"], identidade=primeiro["identidade"], dias=dias,
             carga_por_dia=dict(Counter(dia for dia, _, _ in por_hora)),
             horas_aula=len(por_hora), status_validacao="validada", estado="validada", esquema=esquema,
-            status_esquema=status, esquemas_candidatos=esquemas_candidatos, criticos={k: criticos[k] for k in (
-                "chegada_antecipada", "saida_tardia", "saida_noturna",
-            )} if esquema in ESQUEMAS and not choques and all(
-                len({a["categoria_critica"] for a in grupo}) == 1 for grupo in por_hora.values()
-            ) else None,
+            status_esquema=status, esquemas_candidatos=esquemas_candidatos, esquema_registrado=registrado, criticos=criticos,
         ))
     return grades, problemas
