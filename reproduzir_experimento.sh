@@ -15,13 +15,6 @@ TEMPO="${TEMPO:-60}"
 
 INICIO=$(date +%s)
 
-DISCIPLINAS="disciplinas_${MODULO_ARQUIVO}_lote.csv"
-BLOCOS="blocos_${MODULO_ARQUIVO}_lote.csv"
-ENCAIXES="encaixes_${MODULO_ARQUIVO}.csv"
-DISPONIBILIDADE="encaixes_${MODULO_ARQUIVO}_com_disponibilidade.csv"
-PROPOSTA="proposta_grade_${MODULO_ARQUIVO}.csv"
-HTML="grade_semanal.html"
-
 # ==========================================
 # Verificação do ambiente
 # ==========================================
@@ -46,28 +39,22 @@ echo " ESCALONAMENTO DE HORÁRIOS DOCENTES"
 echo " Módulo: $MODULO"
 echo "=========================================="
 
-# ==========================================
-# Limpeza dos arquivos de saída anteriores
-# ==========================================
+mkdir -p experiments/private
+SAIDA=$(mktemp -d "experiments/private/reproducao_${MODULO_ARQUIVO}.XXXXXX")
+DISCIPLINAS="$SAIDA/disciplinas_${MODULO_ARQUIVO}_lote.csv"
+BLOCOS="$SAIDA/blocos_${MODULO_ARQUIVO}_lote.csv"
+ENCAIXES="$SAIDA/encaixes_${MODULO_ARQUIVO}.csv"
+DISPONIBILIDADE="$SAIDA/encaixes_${MODULO_ARQUIVO}_com_disponibilidade.csv"
+PROPOSTA="$SAIDA/proposta_grade_${MODULO_ARQUIVO}.csv"
+HTML="$SAIDA/grade_semanal.html"
 
-echo "Removendo arquivos de saída anteriores..."
-
-rm -f -- \
-    "$DISCIPLINAS" \
-    "$BLOCOS" \
-    "$ENCAIXES" \
-    "$DISPONIBILIDADE" \
-    "$PROPOSTA" \
-    "$HTML"
-
-echo "Limpeza concluída."
-
+echo "Saídas da rodada: $SAIDA"
 
 # ==========================================
 # Etapa 1 - Normalização das disciplinas
 # ==========================================
 
-echo "[1/6] Normalizando disciplinas..."
+echo "[1/8] Normalizando disciplinas..."
 
 python3 normalizar_disciplinas.py \
     --modulo "$MODULO" \
@@ -78,7 +65,7 @@ python3 normalizar_disciplinas.py \
 # Etapa 2 - Geração dos blocos
 # ==========================================
 
-echo "[2/6] Gerando blocos de aulas..."
+echo "[2/8] Gerando blocos de aulas..."
 
 python3 normalizar_disciplinas.py \
     --blocos \
@@ -90,7 +77,7 @@ python3 normalizar_disciplinas.py \
 # Etapa 3 - Geração dos encaixes
 # ==========================================
 
-echo "[3/6] Gerando encaixes..."
+echo "[3/8] Gerando encaixes..."
 
 python3 gerar_encaixes.py "$BLOCOS" \
     --saida "$ENCAIXES"
@@ -99,7 +86,7 @@ python3 gerar_encaixes.py "$BLOCOS" \
 # Etapa 4 - Disponibilidade
 # ==========================================
 
-echo "[4/6] Cruzando disponibilidade..."
+echo "[4/8] Cruzando disponibilidade..."
 
 python3 cruzar_disponibilidade.py "$ENCAIXES" \
     --saida "$DISPONIBILIDADE"
@@ -108,7 +95,7 @@ python3 cruzar_disponibilidade.py "$ENCAIXES" \
 # Etapa 5 - Escalonamento
 # ==========================================
 
-echo "[5/6] Executando escalonador CP-SAT..."
+echo "[5/8] Executando escalonador CP-SAT..."
 
 python3 escalonar.py "$DISPONIBILIDADE" \
     --tempo "$TEMPO" \
@@ -118,10 +105,16 @@ python3 escalonar.py "$DISPONIBILIDADE" \
 # Etapa 6 - Visualização
 # ==========================================
 
-echo "[6/6] Gerando página HTML..."
+echo "[6/8] Gerando página HTML..."
 
 python3 visualizar_grade.py "$PROPOSTA" \
     --saida "$HTML"
+
+echo "[7/8] Avaliando a grade semanal..."
+python3 avaliar_grade.py "$PROPOSTA" --saida "$SAIDA"
+
+echo "[8/8] Gerando dashboard de métricas..."
+python3 visualizar_metricas.py "$SAIDA"
 
 # ==========================================
 # Resumo
@@ -137,5 +130,6 @@ echo "Módulo: $MODULO"
 echo "Tempo total: $((FIM - INICIO)) segundos"
 echo "CSV: $PROPOSTA"
 echo "HTML: $HTML"
+echo "Métricas e dashboard: $SAIDA"
 echo "=========================================="
 

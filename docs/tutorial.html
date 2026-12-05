@@ -35,6 +35,7 @@
                 <ul>
                     <li><a href="#ambiente">Ambiente</a></li>
                     <li><a href="#coleta">Coleta no SADHI</a></li>
+                    <li><a href="#historico">Piloto histórico</a></li>
                     <li><a href="#automatico">Reprodução automatizada</a></li>
                     <li><a href="#manual">Execução por etapa</a></li>
                     <li><a href="#opcoes">Opções de busca</a></li>
@@ -65,13 +66,18 @@ python importador_sadhi.py</code></pre>
                 </ol>
                 <p>Os lotes percorrem apenas os links da lista aberta. Em listas paginadas, repita a operação em cada página. Use a seção vazia para uma tabela única, como nos lotes.</p>
             </section>
+            <section class="card" id="historico">
+                <h2>Piloto histórico por turma</h2>
+                <p>Na VM do operador, abra a grade final oficial da INFO1M de 2023.1. No menu histórico, use <code>i</code> para inspecionar o formato e <code>t</code> para confirmar a captura bruta. Consulte o README para ver os comandos de diagnóstico e visualização local.</p>
+                <pre data-copy><code>python importador_sadhi.py --historico --periodos 2023.1</code></pre>
+            </section>
             <section class="card" id="automatico">
                 <h2>Reproduzir a partir do SQLite</h2>
                 <p>Coloque uma cópia local autorizada de <code>capturas_sadhi.sqlite</code> com disciplinas e disponibilidades do período na raiz do repositório. Mantenha o banco e as saídas com dados reais fora do Git. A reprodução lê o banco e usa o pacote Python do Playwright, sem abrir o SADHI ou precisar do Chromium instalado.</p>
-                <p>O script ativa a <code>.venv</code> e executa as seis etapas. O argumento do módulo é opcional e assume <code>2027.1</code>. <code>TEMPO</code> define o limite de busca do CP-SAT em segundos inteiros positivos e assume <code>60</code>.</p>
+                <p>O script ativa a <code>.venv</code> e executa as oito etapas. O argumento do módulo é opcional e assume <code>2027.1</code>. <code>TEMPO</code> define o limite de busca do CP-SAT em segundos inteiros positivos e assume <code>60</code>.</p>
                 <pre data-copy><code>TEMPO=120 bash reproduzir_experimento.sh 2027.1</code></pre>
-                <p class="notice">Antes de executar, preserve qualquer saída anterior que queira manter. O script remove os CSVs de saída do módulo e <code>grade_semanal.html</code> da raiz antes de gerar novos arquivos.</p>
-                <p>Ao concluir, abra <code>grade_semanal.html</code> no navegador. Para comparar rodadas, registre a versão do código, a cópia do banco, o módulo, o tempo, os filtros e o status informado pelo solver. Uma execução com outra captura pode produzir outra grade.</p>
+                <p class="notice">Cada execução cria um diretório em <code>experiments/private/</code> e informa seu caminho no terminal. A rodada reúne os CSVs intermediários, a proposta, a grade semanal e os relatórios de avaliação.</p>
+                <p>Ao concluir, abra <code>grade_semanal.html</code> e <code>dashboard_metricas.html</code> no navegador local. Para comparar rodadas, registre a versão do código, a cópia do banco, o módulo, o tempo, os filtros e o status informado pelo solver. Uma execução com outra captura pode produzir outra grade.</p>
             </section>
             <section class="card" id="manual">
                 <h2>Executar por etapa</h2>
@@ -95,7 +101,11 @@ python cruzar_disponibilidade.py "$saida/encaixes.csv" --saida "$saida/disponibi
 python escalonar.py "$saida/disponibilidade.csv" --tempo 60 --saida "$saida/proposta.csv"
 
 # Gerar a grade interativa.
-python visualizar_grade.py "$saida/proposta.csv" --saida "$saida/grade.html"</code></pre>
+python visualizar_grade.py "$saida/proposta.csv" --saida "$saida/grade.html"
+
+# Gerar os indicadores globais, as métricas individuais e o dashboard local.
+python avaliar_grade.py "$saida/proposta.csv" --saida "$saida"
+python visualizar_metricas.py "$saida"</code></pre>
                 <p>Abra o HTML da rodada no navegador e selecione o módulo, a visão por turma ou docente e o recurso desejado. O botão de impressão permite salvar a vista atual em PDF.</p>
             </section>
             <section class="card" id="opcoes">
@@ -135,7 +145,7 @@ python visualizar_grade.py "$saida/proposta-restrita.csv" --saida "$saida/grade-
                 </details>
                 <details>
                     <summary>Arquivo de saída já existe</summary>
-                    <p>Na execução manual, escolha outro caminho com <code>--saida</code> ou crie uma nova pasta de rodada. A execução automatizada recria os arquivos de saída padrão.</p>
+                    <p>Na execução manual, escolha outro caminho com <code>--saida</code> ou crie uma nova pasta de rodada. A execução automatizada cria uma pasta exclusiva para cada rodada.</p>
                 </details>
             </section>
         </div>

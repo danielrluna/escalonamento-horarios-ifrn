@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Histórico de Horários · IFRN</title>
+<style>
+__CSS__
+.filters {display:flex;gap:1rem;flex-wrap:wrap;align-items:end}
+label {display:grid;gap:.2rem;font-weight:700}
+select,input,button {font:inherit;max-width:100%;padding:.38rem .55rem;border:1px solid var(--line);border-radius:.35rem;background:white;color:inherit}
+select#recurso {max-width:min(22rem,82vw)}
+button {cursor:pointer;color:var(--green);font-weight:700}
+button:disabled {cursor:default;opacity:.55}
+.scroll {overflow:auto}
+table {width:100%;border-collapse:collapse;font-size:.88rem}
+th,td {padding:.45rem .55rem;text-align:left;vertical-align:top;border:1px solid var(--line)}
+thead th {background:#e6efe8}
+.semana {min-width:38rem;table-layout:fixed}
+.semana th:first-child {width:7rem}
+.semana td p {margin:.15rem 0;overflow-wrap:anywhere}
+.semana strong {display:block}
+.critico {background:#fff0d8;border-left:3px solid #a25a19}
+.lado-a-lado {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,28rem),1fr));gap:1rem}
+.bar {width:9rem;max-width:100%;accent-color:var(--green)}
+.inconsistente {border-left:3px solid #a33128;background:#fff1ee}
+fieldset {border:1px solid var(--line);margin:0;padding:.8rem;min-width:0}
+textarea {font:inherit;width:100%;min-height:4rem}
+.rotulo {display:block;color:var(--muted);font-size:.8rem}
+body[data-gestao="web"] #validacao,
+body[data-gestao="web"] #acompanhamento,
+body[data-gestao="web"] .site-header,
+body[data-gestao="web"] #modo-label,
+body[data-gestao="web"][data-modo="turma"] #longitudinal {display:none !important}
+@media print {
+  .site-header,.filters,#acompanhamento,#longitudinal,#validacao {display:none}
+  .scroll {overflow:visible}
+  .semana {min-width:0}
+}
+</style>
+</head>
+<body>
+<header class="site-header"><div class="wrap header-inner">
+  <span class="brand"><span class="brand-mark">IFRN</span> Campus Ipanguaçu</span>
+  <nav aria-label="Seções"><ul><li><a href="#grades">Grades</a></li>
+  <li><a href="#longitudinal">Histórico individual</a></li><li><a href="#validacao">Cadastro e validação</a></li>
+  <li><a href="#acompanhamento">Acompanhamento</a></li></ul></nav>
+</div></header>
+<main class="wrap section stack">
+<h1>Histórico de Horários</h1>
+<p class="notice" id="fonte"></p>
+<section id="grades" class="stack">
+<h2>Grades semanais</h2>
+<div class="filters">
+  <label>Semestre <select id="semestre"></select></label>
+  <label id="versao-label">Atribuições <select id="versao"><option value="corrigida">Corrigidas</option><option value="original">Originais do SADHI</option></select></label>
+  <label id="modo-label">Visualização <select id="modo"><option value="docente">Docente</option><option value="turma">Turma</option></select></label>
+  <label>Pesquisar <input id="busca" type="search" autocomplete="off"></label>
+  <label id="recurso-label">Docente <select id="recurso"></select></label>
+  <label>Comparar com <select id="comparar"></select></label>
+  <button id="exportar" type="button">Exportar CSV</button>
+  <button type="button" id="imprimir">Imprimir grades</button>
+</div>
+<p id="estado" aria-live="polite"></p>
+<div id="conteudo-grades" class="lado-a-lado"></div>
+</section>
+<section id="longitudinal" class="card"><h2>Histórico individual</h2><div id="serie"></div></section>
+<section id="validacao" class="card stack">
+<h2>Cadastro e validação histórica de docentes</h2>
+<p>As edições ficam em memória nesta página. Exporte o JSON do cadastro e regenere o visualizador para aplicá-las.</p>
+<div class="filters">
+<label>Docente cadastrado <select id="cadastro-docente"></select></label>
+<button id="exportar-cadastro" type="button">Exportar cadastro e correções</button>
+</div>
+<form id="editar-docente" class="stack">
+<fieldset><legend>Identidade e atuação</legend>
+<div class="filters">
+<label>Nome <input name="nome" required></label>
+<label>ID SADHI, se confirmado <input name="id_sadhi" placeholder="sadhi:…"></label>
+<label>Aliases exatos, separados por vírgulas <input name="aliases"></label>
+<label>Ingresso <input name="ingresso" pattern="[0-9]{4}\.[12]" placeholder="AAAA.S"></label>
+<label>Saída (último semestre ativo) <input name="saida" pattern="[0-9]{4}\.[12]" placeholder="AAAA.S"></label>
+<label>Situação funcional <input name="situacao"></label>
+<label>Docente substituído <select name="substitui"></select></label>
+<label>Evidência e observações <input name="evidencia"></label>
+</div>
+<label>Períodos confirmados, um por linha, no formato início;fim;tipo;ID interno substituído;evidência
+<textarea name="periodos" spellcheck="false"></textarea></label>
+<button type="submit">Registrar edição do docente</button>
+</fieldset>
+</form>
+<div id="atuacao"></div>
+<div>
+<h3>Inconsistências e correções</h3>
+<label>Filtrar ocorrências <input id="filtrar-auditoria" type="search"></label>
+<div id="ocorrencias"></div>
+<details><summary>Docentes ou períodos que ainda precisam de cadastro</summary><div id="pendencias-cadastro"></div></details>
+</div>
+<form id="editar-correcao" class="stack">
+<fieldset><legend>Nova correção</legend>
+<div class="filters">
+<label>Nome original exato <input name="nome_original" required></label>
+<label>Primeiro semestre <input name="semestre_inicio" required pattern="[0-9]{4}\.[12]"></label>
+<label>Último semestre <input name="semestre_fim" required pattern="[0-9]{4}\.[12]"></label>
+<label>Turma exata, se aplicável <input name="turma"></label>
+<label>Disciplina exata, se aplicável <input name="disciplina"></label>
+<label>Dia, se aplicável <select name="dia"><option value="">Qualquer dia</option></select></label>
+<label>Início, se aplicável <input name="inicio" type="time"></label>
+<label>Fim, se aplicável <input name="fim" type="time"></label>
+<label>Autoria corrigida <select name="docente_corrigido"></select></label>
+<label>Justificativa <input name="justificativa" required></label>
+<label>Evidência <input name="evidencia" required></label>
+</div>
+<button type="submit">Confirmar correção</button>
+</fieldset>
+</form>
+<div id="regras"></div>
+<p id="cadastro-estado" role="status"></p>
+</section>
+<section id="acompanhamento" class="card"><h2>Acompanhamento da coleta</h2>
+<p>A cobertura do esquema usa a carga docente reconstruída como denominador. A presença de uma página bruta indica coleta, ainda sem confirmação de cobertura por turma.</p>
+<div id="controle"></div></section>
+</main>
+<script type="application/json" id="dados">__DADOS__</script>
+<script>
+const $ = id => document.getElementById(id);
+const dados = JSON.parse($("dados").textContent);
+const oficial = dados.fonte === "oficial_por_turma";
+const gestaoWeb = document.body.dataset.gestao === "web";
+const vista = () => $("versao").value === "original" && dados.original ? dados.original : dados;
+$("fonte").textContent = oficial
+  ? "Grades finais oficiais do SADHI por turma · consulta local. A visão docente usa somente as aulas dessas grades."
+  : "Acervo legado por docente · consulta local. A visão por turma é uma reconstrução para comparação.";
+
+const DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"];
+const TURNOS = ["manhã", "tarde", "noite", ""];
+const CRITICOS = {chegada_antecipada: "Chegada antecipada", saida_tardia: "Saída tardia", saida_noturna: "Saída noturna"};
+const comp = (a, b) => a.localeCompare(b, "pt-BR");
+const numero = new Intl.NumberFormat("pt-BR", {maximumFractionDigits: 2});
+const fmt = v => v == null ? "—" : typeof v === "number" ? numero.format(v) : v;
+const percentual = v => v == null ? "—" : fmt(v) + "%";
+const texto = (tag, valor, classe) => {
+  const no = document.createElement(tag);
+  if (valor != null) no.textContent = valor;
+  if (classe) no.className = classe;
+  return no;
+};
+const normalizar = s => s.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR");
+const sessoes = (s, chave) => vista().grades.find(g => g.semestre === s && g.chave_docente === chave);
+const turmaOficial = (s, chave) => (dados.turmas_oficiais ?? []).find(t => t.semestre === s && t.chave === chave);
+function estadoSemestre(s) {
+  const c = dados.controle[s];
+  if (!c.capturadas && !c.paginas_brutas) return "Semestre ausente na fonte selecionada.";
+  if (!c.grades_validadas) return "Há material coletado, mas nenhuma grade foi validada.";
+  if (c.pendencias_validacao) return "Há capturas ou grades pendentes de validação.";
+  return oficial ? "Cobertura restrita às turmas oficiais validadas na coleta." : "Cobertura restrita ao acervo legado.";
+}
+const faixas = (s, modo, chave) => vista().aulas.filter(a => a.semestre === s &&
+  (modo === "docente" ? a.chave_docente === chave : a.turmas.some(t => t.chave === chave)));
+const idFaixa = a => [a.posicao, a.inicio, a.fim].join("|");
+
+function tabela(colunas, linhas, classe) {
+  const caixa = texto("div", null, "scroll");
+  caixa.tabIndex = 0;
+  const tab = texto("table", null, classe);
+  const linha = tab.createTHead().insertRow();
+  for (const valor of colunas) {
+    const th = texto("th", valor);
+    th.scope = "col";
+    linha.append(th);
+  }
+  const corpo = tab.createTBody();
+  for (const valores of linhas) {
+    const tr = corpo.insertRow();
+    for (const valor of valores) {
+      const td = tr.insertCell();
+      if (valor instanceof Node) td.append(valor);
+      else td.textContent = fmt(valor);
+    }
+  }
+  caixa.append(tab);
+  return caixa;
+}
+
+function recursos(s, modo) {
+  if (modo === "docente") {
+    return vista().grades.filter(g => g.semestre === s).map(g =>
+      [g.chave_docente, g.docente + (g.generico ? " (genérico)" : "")]).sort((a,b) => comp(a[1], b[1]));
+  }
+  if (oficial) {
+    return dados.turmas_oficiais.filter(t => t.semestre === s)
+      .map(t => [t.chave, t.nome]).sort((a,b) => comp(a[1], b[1]));
+  }
+  const turmas = new Map();
+  for (const a of dados.aulas) {
+    if (a.semestre !== s) continue;
+    for (const t of a.turmas) turmas.set(t.chave, t.nome);
+  }
+  return [...turmas].sort((a,b) => comp(a[1], b[1]));
+}
+
+function listar() {
+  const anterior = $("recurso").value;
+  const modo = $("modo").value;
+  const filtro = normalizar($("busca").value.trim());
+  const itens = recursos($("semestre").value, modo).filter(([, nome]) => normalizar(nome).includes(filtro));
+  $("recurso-label").firstChild.nodeValue = modo === "docente" ? "Docente " : "Turma ";
+  $("recurso").replaceChildren(...itens.map(([chave, nome]) => new Option(nome, chave)));
+  if (itens.some(([chave]) => chave === anterior)) $("recurso").value = anterior;
+  mostrar();
+}
+
+function tituloGrade(a, modo) {
+  const bloco = texto("p");
+  bloco.append(texto("strong", a.disciplina || "Disciplina não informada"), texto("span", a.docente || (a.docente_original ? "Autoria histórica desconhecida" : "Docente não informado"), "rotulo"));
+  if (a.turmas.length) bloco.append(texto("span", a.turmas.map(t => t.nome).join(" / "), "rotulo"));
+  if (a.estado_temporal && a.estado_temporal !== "validada" && !a.generico) {
+    bloco.append(texto("span", a.estado_temporal.replaceAll("_", " "), "rotulo"));
+    if (!a.docente || ["antes_ingresso", "depois_saida", "identidade_ambigua"].includes(a.estado_temporal)) {
+      bloco.classList.add("inconsistente");
+    }
+  }
+  if (modo === "docente" && a.categoria_critica) {
+    bloco.classList.add("critico");
+    bloco.append(texto("span", CRITICOS[a.categoria_critica], "rotulo"));
+  }
+  return bloco;
+}
+function grade(s, modo, chave) {
+  const secao = texto("section", null, "card stack");
+  const titulo = modo === "docente"
+    ? (oficial ? "docente reconstruído a partir das turmas" : "grade docente legada")
+    : (oficial ? "grade final oficial da turma" : "reconstrução legada por turma");
+  secao.append(texto("h3", s + " · " + titulo));
+  const registro = modo === "docente" ? sessoes(s, chave) : null;
+  const turma = modo === "turma" && oficial ? turmaOficial(s, chave) : null;
+  const slots = faixas(s, modo, chave);
+  if (turma?.status === "sem_aulas") {
+    secao.append(texto("p", "Sem aulas alocadas no relatório oficial."));
+    return secao;
+  }
+  if (turma?.status === "incompleta" || turma?.status === "pendente") {
+    secao.append(texto("p", "Grade oficial incompleta ou pendente de validação."));
+    return secao;
+  }
+  if ((modo === "docente" && registro?.status_validacao !== "validada") || (modo === "turma" && !slots.length)) {
+    secao.append(texto("p", registro ? "Grade pendente de validação ou com falha."
+      : "Sem grade correspondente. " + estadoSemestre(s)));
+    return secao;
+  }
+  // Na visão da turma, a mesma aula observada em mais de uma grade conta uma vez.
+  const unicas = new Map(slots.map(a => [[a.dia, a.inicio, a.fim, a.disciplina].join("|"), a.horas_aula]));
+  const carga = modo === "docente" ? registro.horas_aula
+    : turma?.alocadas ?? [...unicas.values()].reduce((a,b) => a+b, 0);
+  const dias = DIAS.filter(d => slots.some(a => a.dia === d));
+  secao.append(texto("p", fmt(carga) + " h/a · " + (dias.join(", ") || "Sem aulas")));
+  if (turma) {
+    secao.append(texto("p", fmt(turma.nominal) + " h/a nominais · captura nº " + turma.captura_id));
+    const avisos = (dados.divergencias_turmas || []).filter(d => d.semestre === s && d.turma === turma.nome);
+    if (avisos.length) secao.append(texto("p", avisos.length + " divergência(s) ou pendência(s) registrada(s)."));
+  }
+  if (registro) secao.append(texto("p", "Esquema " + registro.esquema + " · " + registro.status_esquema +
+    " | Identidade: " + registro.identidade.replaceAll("_", " ")));
+  for (const turno of TURNOS) {
+    const aulas = slots.filter(a => a.turno === turno);
+    const linhas = new Map((turma?.faixas ?? dados.horarios[s] ?? []).filter(f => f.turno === turno)
+      .map(f => [idFaixa(f), f]));
+    for (const a of aulas) linhas.set(idFaixa(a), a);
+    if (!linhas.size) continue;
+    const ordenadas = [...linhas.values()].sort((a,b) => comp(a.inicio, b.inicio) || comp(a.fim, b.fim));
+    const colunas = DIAS.filter((d, i) => i < 5 || aulas.some(a => a.dia === d));
+    secao.append(texto("h4", turno ? turno[0].toUpperCase() + turno.slice(1) : "Turno sem identificação"));
+    secao.append(tabela(["Horário", ...colunas], ordenadas.map(f => [
+      (f.posicao ? f.posicao + " · " : "") + f.inicio + "–" + f.fim,
+      ...colunas.map(d => {
+        const grupo = texto("div");
+        grupo.append(...aulas.filter(a => idFaixa(a) === idFaixa(f) && a.dia === d).map(a => tituloGrade(a, modo)));
+        return grupo;
+      }),
+    ]), "semana"));
+  }
+  return secao;
+}
+
+function grafico(valor, maximo) {
+  if (valor == null) return "—";
+  const bloco = texto("span");
+  const medidor = texto("meter", null, "bar");
+  medidor.max = maximo;
+  medidor.value = valor;
+  medidor.setAttribute("aria-label", fmt(valor));
+  bloco.append(medidor, " " + fmt(valor));
+  return bloco;
+}
+function mostrarSerie(modo, chave) {
+  const alvo = $("serie");
+  alvo.replaceChildren();
+  const idCadastro = modo === "docente" && chave.startsWith("cadastro:") ? chave.slice(9) : null;
+  const verificado = dados.indicadores_temporais?.[idCadastro];
+  if (verificado) {
+    alvo.append(texto("p", verificado.semestres_historico_validado + " de " + verificado.semestres_atuacao +
+      " semestres ativos com histórico validado · cobertura " + percentual(verificado.cobertura_pct) +
+      " · " + verificado.atribuicoes_inconsistentes + " atribuições de origem inconsistentes."));
+    alvo.append(texto("p", "Críticos elegíveis: " + fmt(verificado.criticos_total) + " · média nos " +
+      verificado.semestres_criticos_apuraveis + " semestres apuráveis: " + fmt(verificado.media_criticos) +
+      " · percentual da carga apurável: " + percentual(verificado.pct_carga_em_criticos)));
+  }
+  const historico = modo === "docente" ? vista().evolucao[chave] : null;
+  if (!historico) {
+    alvo.append(texto("p", "Selecione um docente para ver a evolução por semestre."));
+    return;
+  }
+  const maxCarga = Math.max(1, ...historico.serie.map(r => r.carga ?? 0));
+  const total = r => r.criticos ? Object.values(r.criticos).reduce((a,b) => a+b, 0) : null;
+  const maxCriticos = Math.max(1, ...historico.serie.map(r => total(r) ?? 0));
+  alvo.append(tabela(["Semestre", "Fonte", "Carga (h/a)", "Esquema", "Chegadas", "Saídas tardias", "Saídas noturnas", "Total crítico"],
+    historico.serie.map(r => [r.semestre, r.estado, grafico(r.carga, maxCarga),
+      r.esquema ? r.esquema + " (" + r.status_esquema + ")" : null,
+      ...Object.keys(CRITICOS).map(k => r.criticos?.[k]), grafico(total(r), maxCriticos)])));
+  alvo.append(texto("p", historico.semestres_validados + " de " + historico.serie.length +
+    " semestres com grade validada. Semestres ausentes ou sem esquema apurável ficam em branco nas contagens críticas."));
+  const acumulado = historico.criticos_acumulados;
+  alvo.append(texto("p", acumulado ? "Acumulado nos " + historico.semestres_com_criticos_apuraveis +
+    " semestres apuráveis: " + Object.entries(CRITICOS).map(([k, nome]) => nome + " " + fmt(acumulado[k])).join(" · ")
+    : "Nenhum semestre com esquema apurável."));
+  alvo.append(texto("p", historico.mudancas.length ? "Mudanças entre semestres consecutivos: " +
+    historico.mudancas.map(m => m.de + " → " + m.para + " (" + m.anterior + " → " + m.atual + ")").join(", ")
+    : "Nenhuma mudança observada entre semestres consecutivos com esquemas apuráveis."));
+}
+
+function mostrar() {
+  const s = $("semestre").value, modo = $("modo").value, chave = $("recurso").value;
+  const cmp = $("comparar").value;
+  $("estado").textContent = chave ? estadoSemestre(s) : "Nenhuma grade disponível para a seleção. " + estadoSemestre(s);
+  $("conteudo-grades").replaceChildren();
+  if (chave) {
+    $("conteudo-grades").append(grade(s, modo, chave));
+    if (cmp && cmp !== s) $("conteudo-grades").append(grade(cmp, modo, chave));
+  }
+  $("exportar").disabled = !chave || ![s, cmp].filter(Boolean).some(p => faixas(p, modo, chave).length);
+  mostrarSerie(modo, chave);
+}
+
+function exportar() {
+  const s = $("semestre").value, modo = $("modo").value, chave = $("recurso").value;
+  const periodos = new Set([s, $("comparar").value].filter(Boolean));
+  const linhas = [...periodos].flatMap(p => faixas(p, modo, chave)).map(a =>
+    [a.semestre, a.id_docente, a.docente, a.turmas.map(t => t.nome).join(" | "), a.disciplina,
+      a.dia, a.turno, a.posicao, a.inicio, a.fim, a.horas_aula, a.categoria_critica, a.status_validacao, a.captura_id, a.tipo_origem,
+      a.docente_original, a.estado_temporal, a.correcao_id]);
+  const colunas = ["semestre","id_docente","docente","turmas","disciplina","dia","turno","posicao","inicio",
+                   "fim","horas_aula","categoria_critica","status_validacao","captura_id","tipo_origem",
+                   "docente_original","estado_temporal","correcao_id"];
+  const csv = [colunas, ...linhas].map(linha => linha.map(v => {
+    let valor = String(v ?? "");
+    if (/^[=+\-@]/.test(valor)) valor = "'" + valor;
+    return '"' + valor.replaceAll('"', '""') + '"';
+  }).join(";")).join("\r\n");
+  baixar("historico-" + s + "-" + modo + ".csv", "\ufeff" + csv, "text/csv;charset=utf-8");
+}
+function baixar(nome, conteudo, tipo) {
+  const url = URL.createObjectURL(new Blob([conteudo], {type: tipo}));
+  const link = texto("a");
+  link.href = url;
+  link.download = nome;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const cadastro = structuredClone(dados.cadastro || {docentes: [], correcoes: []});
+const formDocente = $("editar-docente");
+const formCorrecao = $("editar-correcao");
+const campo = (form, nome) => form.elements.namedItem(nome);
+const valor = (form, nome) => campo(form, nome).value.trim();
+const novoId = () => crypto.randomUUID();
+function preencherCadastro(escolha) {
+  const selecionado = escolha ?? $("cadastro-docente").value;
+  const lista = [...cadastro.docentes].sort((a,b) => comp(a.nome,b.nome));
+  $("cadastro-docente").replaceChildren(new Option("Novo docente", ""),
+    ...lista.map(d => new Option(d.nome, d.id)));
+  $("cadastro-docente").value = selecionado;
+  const d = lista.find(d => d.id === selecionado) || {};
+  formDocente.reset();
+  for (const nome of ["nome","id_sadhi","ingresso","saida","situacao","evidencia"]) {
+    campo(formDocente,nome).value = d[nome] ?? "";
+  }
+  campo(formDocente,"aliases").value = (d.aliases || []).join(", ");
+  campo(formDocente,"periodos").value = (d.periodos || []).map(p =>
+    [p.inicio,p.fim,p.tipo,p.substitui,p.evidencia].map(v => v ?? "").join(";")).join("\n");
+  const substitui = campo(formDocente,"substitui");
+  substitui.replaceChildren(new Option("Não informado", ""),
+    ...lista.filter(p => p.id !== d.id).map(p => new Option(p.nome,p.id)));
+  substitui.value = d.substitui ?? "";
+  campo(formCorrecao,"docente_corrigido").replaceChildren(new Option("Autoria desconhecida", ""),
+    ...lista.map(p => new Option(p.nome,p.id)));
+  const atuacao = $("atuacao");
+  atuacao.replaceChildren();
+  if (d.id) {
+    atuacao.append(texto("h3", "Linha temporal · " + d.nome));
+    atuacao.append(texto("p", "Identificador interno: " + d.id));
+    const r = dados.indicadores_temporais?.[d.id];
+    if (r) {
+      atuacao.append(texto("p", r.semestres_atuacao + " semestres de atuação confirmada · " +
+        r.semestres_historico_validado + " com histórico validado · " + percentual(r.cobertura_pct) +
+        " de cobertura · " + r.atribuicoes_inconsistentes + " atribuições de origem inconsistentes"));
+      atuacao.append(texto("p", "Total crítico: " + fmt(r.criticos_total) + " · média por semestre ativo, validado e apurável: " +
+        fmt(r.media_criticos) + " · parcela crítica da carga validada apurável: " + percentual(r.pct_carga_em_criticos)));
+      atuacao.append(tabela(["Semestre", "Atuação confirmada", "Situação cadastral", "Carga validada", "Esquema", "Críticos",
+        "Atribuições inconsistentes"], r.serie.map(s => [
+        s.semestre, s.atuacao ? "Sim" : "—", s.situacao_cadastral.replaceAll("_"," "), s.carga_validada, s.esquema,
+        s.criticos ? Object.values(s.criticos).reduce((a,b) => a+b,0) : null, s.inconsistencias,
+      ])));
+    }
+  }
+  $("regras").replaceChildren(tabela(["Nome original", "Semestres", "Turma", "Disciplina", "Destino", "Justificativa", "Evidência"],
+    cadastro.correcoes.map(c => [c.nome_original || c.id_sadhi_original,
+      c.semestre_inicio + " a " + c.semestre_fim, c.turma, c.disciplina,
+      cadastro.docentes.find(d => d.id === c.docente_corrigido)?.nome || "Autoria desconhecida", c.justificativa, c.evidencia])));
+}
+function mostrarAuditoria() {
+  const filtro = normalizar($("filtrar-auditoria").value.trim());
+  const linhas = (dados.auditoria_temporal || []).filter(r =>
+    normalizar([r.docente_original,r.semestre,r.turma,r.disciplina].filter(Boolean).join(" ")).includes(filtro));
+  $("ocorrencias").replaceChildren(tabela(["Docente no SADHI", "Semestre", "Turma", "Disciplina", "Faixa", "Situação", "Autoria corrigida", "Ação"],
+    linhas.map(r => {
+      const botao = texto("button","Preparar correção");
+      botao.type = "button";
+      botao.addEventListener("click", () => {
+        for (const [nome,v] of Object.entries({nome_original:r.docente_original,semestre_inicio:r.semestre,
+          semestre_fim:r.semestre,turma:r.turma,disciplina:r.disciplina,dia:r.dia,inicio:r.inicio,fim:r.fim})) {
+          campo(formCorrecao,nome).value = v ?? "";
+        }
+        campo(formCorrecao,"justificativa").focus();
+      });
+      return [r.docente_original,r.semestre,r.turma,r.disciplina,r.dia + " " + r.inicio + "–" + r.fim,
+        r.estado_original.replaceAll("_"," "),r.docente_corrigido || "Desconhecida",botao];
+    })));
+}
+function alterado(mensagem) {
+  $("cadastro-estado").textContent = mensagem + " Exporte o JSON e regenere o visualizador para aplicar.";
+}
+if (oficial && !gestaoWeb) {
+  campo(formCorrecao,"dia").append(...DIAS.map(d => new Option(d)));
+  $("cadastro-docente").addEventListener("change", () => preencherCadastro());
+  $("filtrar-auditoria").addEventListener("input", mostrarAuditoria);
+  formDocente.addEventListener("submit", evento => {
+    evento.preventDefault();
+    const id = $("cadastro-docente").value || novoId();
+    const registrado = cadastro.docentes.find(d => d.id === id) || {};
+    const docente = {criterios_prioridade:{}, ...registrado, id, nome:valor(formDocente,"nome"),
+      aliases:valor(formDocente,"aliases").split(",").map(a => a.trim()).filter(Boolean)};
+    for (const nome of ["id_sadhi","ingresso","saida","situacao","substitui","evidencia"]) {
+      docente[nome] = valor(formDocente,nome) || null;
+    }
+    docente.periodos = valor(formDocente,"periodos").split("\n").filter(l => l.trim()).map(l => {
+      const [inicio,fim,tipo,substitui,...evidencia] = l.split(";").map(x => x.trim());
+      return {inicio,fim:fim || null,tipo:tipo || null,substitui:substitui || null,evidencia:evidencia.join(";")};
+    });
+    if ((docente.ingresso || docente.saida) && !docente.evidencia) {
+      $("cadastro-estado").textContent = "Informe a evidência para as datas de ingresso ou saída.";
+      return;
+    }
+    if (docente.periodos.some(p => !p.inicio || !p.evidencia)) {
+      $("cadastro-estado").textContent = "Informe início e evidência em cada período confirmado.";
+      return;
+    }
+    cadastro.docentes = [...cadastro.docentes.filter(d => d.id !== id), docente];
+    preencherCadastro(id);
+    alterado("Edição registrada nesta sessão.");
+  });
+  formCorrecao.addEventListener("submit", evento => {
+    evento.preventDefault();
+    const correcao = {id:novoId(),docente_corrigido:valor(formCorrecao,"docente_corrigido") || null};
+    for (const n of ["nome_original","semestre_inicio","semestre_fim","turma","disciplina","dia","inicio","fim",
+      "justificativa","evidencia"]) correcao[n] = valor(formCorrecao,n) || null;
+    if (correcao.semestre_inicio > correcao.semestre_fim ||
+        Boolean(correcao.inicio) !== Boolean(correcao.fim) ||
+        (correcao.inicio && correcao.inicio >= correcao.fim)) {
+      $("cadastro-estado").textContent = "Revise os limites dos semestres e da faixa horária.";
+      return;
+    }
+    const destino = cadastro.docentes.find(d => d.id === correcao.docente_corrigido)?.nome ?? "autoria desconhecida";
+    if (!confirm("Registrar correção de " + correcao.nome_original + " para " + destino +
+      " em " + correcao.semestre_inicio + " a " + correcao.semestre_fim + "?")) return;
+    cadastro.correcoes.push(correcao);
+    preencherCadastro();
+    formCorrecao.reset();
+    alterado("Correção registrada nesta sessão.");
+  });
+  $("exportar-cadastro").addEventListener("click", () =>
+    baixar("cadastro_docentes.json", JSON.stringify(cadastro, null, 2) + "\n", "application/json;charset=utf-8"));
+  preencherCadastro();
+  mostrarAuditoria();
+  $("pendencias-cadastro").append(tabela(["Semestre", "Docente", "Situação", "Atribuições"],
+    (dados.pendencias_cadastro || []).map(r => [r.semestre,r.docente,r.estado.replaceAll("_"," "),r.atribuicoes])));
+} else {
+  $("validacao").hidden = true;
+  $("versao-label").hidden = !oficial;
+  if (gestaoWeb) document.querySelector('a[href="#validacao"]').parentElement.hidden = true;
+}
+
+$("controle").append(tabela(["Semestre", "Páginas oficiais brutas", "Grades identificadas", "Validadas",
+  "Tabelas interpretadas", "Docentes por nome", "Docentes com ID", "Turmas (rótulos)", "Aulas validadas",
+  "Falhas", "Pendentes", "Cobertura de esquema", "Cobertura temporal"],
+  Object.entries(dados.controle).map(([s,c]) => [s,c.paginas_brutas,c.capturadas,c.grades_validadas,
+    c.tabelas_interpretadas,c.docentes_por_rotulo,c.docentes_identificados,c.rotulos_turma,
+    c.aulas_validadas,c.falhas,c.pendencias_validacao,
+    percentual(c.cobertura_esquema_pct), percentual(c.cobertura_temporal_pct)])));
+$("semestre").replaceChildren(...dados.semestres.map(s => new Option(s)));
+$("semestre").value = [...dados.semestres].reverse().find(s => dados.controle[s].capturadas || dados.controle[s].paginas_brutas) ?? dados.semestres.at(-1);
+$("comparar").replaceChildren(new Option("Nenhum", ""), ...dados.semestres.map(s => new Option(s)));
+$("semestre").addEventListener("change", listar);
+if (gestaoWeb && new URLSearchParams(location.search).get("modo") === "turma") $("modo").value = "turma";
+$("modo").addEventListener("change", listar);
+$("versao").addEventListener("change", listar);
+$("busca").addEventListener("input", listar);
+$("recurso").addEventListener("change", mostrar);
+$("comparar").addEventListener("change", mostrar);
+$("exportar").addEventListener("click", exportar);
+$("imprimir").addEventListener("click", () => print());
+listar();
+</script>
+</body>
+</html>

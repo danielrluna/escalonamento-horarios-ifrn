@@ -39,8 +39,15 @@
                     <li><code>gerar_encaixes.py</code> enumera janelas de aulas no turno da oferta, de segunda a sexta. A grade tem seis horários diários de manhã, seis à tarde e quatro à noite. O script registra os minutos de intervalo atravessados.</li>
                     <li><code>cruzar_disponibilidade.py</code> cruza cada aula do encaixe pelo docente, módulo, dia e faixa horária exata. Atribui contagens de aulas preferenciais, não preferenciais e sem informação. O SQLite é aberto em modo de leitura também na normalização.</li>
                     <li><code>escalonar.py</code> seleciona os encaixes com CP-SAT e escreve a proposta em CSV. <code>visualizar_grade.py</code> converte a proposta em uma grade HTML navegável.</li>
+                    <li><code>avaliar_grade.py</code> calcula indicadores da proposta e <code>visualizar_metricas.py</code> gera um dashboard local. Os relatórios com identificação docente ficam no diretório privado da rodada.</li>
                 </ol>
                 <a href="tutorial.html">Executar o pipeline</a>
+            </section>
+            <section class="card" id="historico">
+                <h2>Fonte oficial do histórico</h2>
+                <p>O histórico usa as grades finais oficiais por turma do SADHI. A grade docente é reconstruída a partir dessas aulas. Os relatórios docentes anteriores ficam como acervo de comparação, pois podem omitir aulas de quem deixou o campus.</p>
+                <p>O importador preserva a página bruta. A validação confere a carga alocada por turma antes de incorporar as aulas ao visualizador. A leitura automática distingue as células alocadas dos indicadores numéricos e cruza a grade com a tabela complementar de professores. O piloto da INFO1M de 2023.1 conferiu 30 h/a. A apuração de horários críticos usa a grade final e o esquema semanal e independe da disponibilidade docente.</p>
+                <p>Um cadastro privado e independente da fonte registra períodos confirmados de atuação e correções justificadas de autoria. A versão original pode ser comparada com a corrigida. A compensação histórica usa apenas atribuições temporalmente validadas com esquema apurável; a grade da turma conserva todas as posições oficiais.</p>
             </section>
             <section class="card" id="modelo">
                 <h2>Modelo CP-SAT</h2>

@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token-local" content="__TOKEN__">
+<link rel="stylesheet" href="/site.css">
+<title>Gestão do histórico · IFRN</title>
+<style>
+  .wrap {width:min(92rem, calc(100% - 2rem))}
+  .botoes,.filtros {display:flex;flex-wrap:wrap;gap:.65rem;align-items:end}
+  label {display:grid;gap:.2rem} label.check {display:flex;align-items:center}
+  input,select,button {font:inherit;border:1px solid var(--line);border-radius:.3rem;padding:.38rem .55rem;color:inherit;background:white}
+  button {cursor:pointer;font-weight:650;color:var(--green)} button:disabled {opacity:.55;cursor:default}
+  button[aria-current=true],button.acao {background:var(--green);color:white}
+  .scroll {overflow:auto;max-height:36rem}
+  table {width:100%;border-collapse:collapse;font-size:.89rem} th,td {padding:.4rem .55rem;border-bottom:1px solid var(--line);text-align:left}
+  thead {position:sticky;top:0;background:#e6efe8;z-index:1} th button {padding:.2rem .35rem}
+  td input {max-width:11rem} iframe {width:100%;height:75vh;border:1px solid var(--line);border-radius:.6rem;background:white}
+  fieldset {border:1px solid var(--line);border-radius:.4rem} dialog {max-width:min(44rem,95vw);border:1px solid var(--line);border-radius:.6rem}
+  dialog::backdrop {background:#18251d80}
+  .muted {color:var(--muted);font-size:.9rem}
+  #ocorrencias table {min-width:76rem}
+  #ocorrencias th {vertical-align:top}
+  #ocorrencias .itens-filtro {max-height:7rem;overflow:auto;display:grid;gap:.15rem}
+  #ocorrencias .itens-filtro label {display:flex;align-items:start;gap:.3rem;font-weight:400}
+  #ocorrencias th input[type=search] {width:100%;min-width:6rem}
+  #ocorrencias details summary {cursor:pointer;color:var(--green);font-size:.8rem;font-weight:500}
+  #ocorrencias .filtro-coluna {min-width:7rem;max-width:15rem}
+  #ocorrencias tr[data-revisao=resolvida] {background:#eff7f1}
+  #ocorrencias tr[data-revisao=pendente] {background:#fff8ea}
+  #ocorrencias tr[data-revisao=conflito] {background:#fff0ee}
+  #ocorrencias .estado-revisao {font-weight:650;display:block;font-size:.8rem}
+  #indicadores .card {flex-direction:column;justify-content:start}
+  #indicadores .formula {font-size:.85rem;font-weight:400;line-height:1.5;margin:.4rem 0 0;color:var(--muted)}
+  #indicadores .card dt {margin:0 0 .35rem}
+  .controles-faixa {display:grid;gap:.25rem}
+  .grupo-indicadores {display:grid;gap:.65rem}
+  .grupo-indicadores meter {width:100%;height:1rem;accent-color:var(--green)}
+  .filtro-ranking {width:100%;min-width:5rem}
+  #ranking table {min-width:68rem}
+
+  [hidden] {display:none !important}
+</style>
+<script src="/gestao.js" defer></script>
+</head>
+<body>
+<header class="site-header"><div class="wrap header-inner"><span class="brand"><span class="brand-mark">IFRN</span> Histórico de Horários</span><span>Gestão local · Campus Ipanguaçu</span></div></header>
+<main class="wrap section stack">
+<h1>Gestão do histórico docente</h1>
+<nav class="botoes" id="secoes" aria-label="Seções">
+<button data-aba="dashboard">Dashboard</button><button data-aba="turma">Histórico por turma</button>
+<button data-aba="docente">Histórico por docente</button><button data-aba="cadastro">Cadastro de docentes</button><button data-aba="validacao-historica">Validação histórica</button>
+<button data-aba="regras">Regras de correção</button><button data-aba="transferencias">Transferir atribuições</button><button data-aba="inconsistencias">Inconsistências</button>
+<button data-aba="importacoes">Importações</button><button data-aba="auditoria-pagina">Auditoria</button>
+</nav>
+<p id="estado" role="status"></p>
+<section id="dashboard" class="stack"><h2>Dashboard de escalonamento</h2>
+<div class="filtros"><label>Semestre-alvo <select id="alvo"></select></label><p id="fonte-alvo"></p></div>
+<div id="indicadores" class="stack"></div>
+<section class="card"><h3>Ranking de horários críticos elegíveis</h3><div id="ranking"></div></section>
+<section class="card"><h3>Elegíveis com histórico insuficiente</h3><div id="ranking-insuficientes"></div></section>
+<section class="card"><h3>Diagnóstico da exclusão por etapa</h3>
+<p>Carga em horários distintos por docente ou rótulo, antes do semestre-alvo. Os registros genéricos e as posições sem autoria ficam fora da ocupação inicial. As etapas são cumulativas.</p>
+<div id="funil"></div></section>
+</section>
+<section id="historico-web" hidden><iframe id="visualizador" title="Visualizador histórico local"></iframe></section>
+<section id="cadastro" class="stack" hidden>
+<h2>Cadastro de docentes</h2>
+<div><button id="novo-docente" type="button">+ Novo docente</button></div>
+<div class="filtros">
+<label>Pesquisar <input type="search" id="pesquisa"></label>
+<label>Situação <select id="situacao"><option value="">Todas</option><option value="pendente">Pendente</option><option value="confirmado">Confirmado</option><option value="inconsistente">Inconsistente</option></select></label>
+<label>Semestre observado <select id="semestre"><option value="">Todos</option></select></label>
+<label class="check"><input type="checkbox" id="pendencias"> Somente com pendências</label>
+</div>
+<p id="selecao-status" aria-live="polite"></p>
+<div id="docentes"></div>
+<form id="lote" class="card stack">
+<h3>Alterar docentes selecionados</h3>
+<p class="muted">Marque os campos que deseja alterar. Um campo marcado e vazio remove seu valor.</p>
+<div class="filtros">
+<label class="check"><input type="checkbox" name="usar_ingresso"> Ingresso</label><input name="ingresso" aria-label="Ingresso" placeholder="AAAA.S">
+<label class="check"><input type="checkbox" name="usar_saida"> Saída</label><input name="saida" aria-label="Saída" placeholder="AAAA.S">
+<label class="check"><input type="checkbox" name="usar_situacao"> Situação funcional</label><input name="situacao" aria-label="Situação funcional">
+<label>Evidência <input name="evidencia"></label>
+<label>Classificação <select name="classificacao"><option value="">Preservar</option></select></label>
+<label>Elegibilidade no alvo <select name="ajuste_alvo"><option value="">Preservar</option>
+<option value="auto">Automática</option><option value="sim">Incluir</option><option value="nao">Excluir</option></select></label>
+</div>
+<div class="filtros">
+<label>Atuação confirmada desde <input name="inicio" placeholder="AAAA.S"></label>
+<label>Até (vazio para período aberto) <input name="fim" placeholder="AAAA.S"></label>
+<button type="button" id="confirmar-2023">Preencher 2023.1</button>
+<button class="acao" type="submit">Prévia do lote</button>
+</div>
+</form>
+</section>
+<section id="validacao-historica" class="stack" hidden>
+<h2>Validação histórica</h2>
+<nav class="botoes" id="etapas-validacao" aria-label="Etapas de validação">
+<button type="button" data-etapa="identidade">Identidades docentes</button>
+<button type="button" data-etapa="periodos">Períodos de atuação</button>
+<button type="button" data-etapa="esquemas">Esquemas semanais</button>
+<button type="button" data-etapa="elegibilidade">Elegibilidade ao semestre-alvo</button>
+</nav>
+<div class="filtros">
+<label>Pesquisar docente <input id="buscar-validacao" type="search"></label>
+<label>Situação <select id="situacao-central"><option value="">Todas</option><option value="pendente">Pendentes</option>
+<option value="confirmado">Confirmados</option><option value="conflito">Conflitantes</option></select></label>
+<button type="button" id="desfazer-validacao">Desfazer última operação</button>
+</div>
+<p id="resumo-validacao" aria-live="polite"></p>
+<div id="validar-identidade" class="stack" hidden>
+<p>Confira as correspondências exatas e suas fontes. Confirmar a identidade não confirma a atuação no período.</p>
+<div class="botoes"><button id="selecionar-candidatos" type="button">Selecionar candidatos exibidos</button>
+<button id="confirmar-candidatos" type="button">Prévia da confirmação de identidades</button></div>
+<div id="candidatos"></div>
+<h3>Demais identidades e casos ambíguos</h3><div id="identidades-status"></div>
+</div>
+<form id="validar-lote" class="stack" hidden>
+<p id="orientacao-validacao"></p>
+<div class="botoes">
+<button type="button" id="selecionar-validacao">Selecionar exibidos</button>
+<button type="button" id="limpar-validacao">Limpar seleção</button>
+<span id="selecao-validacao" aria-live="polite"></span>
+</div>
+<div class="filtros" id="intervalo-validacao">
+<label>Desde <select name="desde"></select></label>
+<label>Até <select name="ate"></select></label>
+<button type="button" id="janela-validacao">Toda a janela histórica</button>
+</div>
+<div class="filtros">
+<label>Classificação <select name="valor"></select></label>
+<label id="campo-evidencia-validacao">Evidência <input name="evidencia" required></label>
+<button class="acao" type="submit">Prévia da validação</button>
+</div>
+<div id="tabela-validacao"></div>
+</form>
+</section>
+<section id="regras" class="stack" hidden>
+<h2>Regras de correção histórica</h2>
+<form id="regra" class="card stack">
+<div class="filtros">
+<label>Docente no SADHI <select name="nome_original" required></select></label>
+<label>Semestre inicial <input name="semestre_inicio" required placeholder="AAAA.S"></label>
+<label>Semestre final <input name="semestre_fim" required placeholder="AAAA.S"></label>
+<label>Turma (vazio: todas) <input name="turma"></label>
+<label>Disciplina (vazio: todas) <input name="disciplina"></label>
+<label>Autoria corrigida <select name="docente_corrigido"></select></label>
+<label>Justificativa <input name="justificativa" required></label>
+<label>Evidência <input name="evidencia" required></label>
+<button class="acao" type="submit">Prévia da regra</button>
+</div>
+<div id="conflitos"></div>
+</form>
+<div id="lista-regras"></div>
+</section>
+<section id="transferencias" class="stack" hidden>
+<h2>Transferir atribuições</h2>
+<p>As atribuições são buscadas pelo nome original do SADHI, inclusive quando a visão corrigida exibe autoria desconhecida.</p>
+<form id="transferir" class="card stack">
+<div class="filtros">
+<label>Docente de origem no SADHI <select name="origem" required></select></label>
+<label>Docente de destino <select name="destino" required></select></label>
+<button id="novo-destino" type="button">+ Novo docente de destino</button>
+<label>Semestre inicial <input name="semestre_inicio" required placeholder="AAAA.S"></label>
+<label>Semestre final <input name="semestre_fim" required placeholder="AAAA.S"></label>
+<label>Turmas (sem seleção: todas) <select name="turmas" multiple size="3"></select></label>
+<label>Disciplinas (sem seleção: todas) <select name="disciplinas" multiple size="3"></select></label>
+<label>Escopo temporal <select name="alcance"><option value="inconsistentes">Somente temporalmente inconsistentes</option>
+<option value="todas">Todas as atribuições</option></select></label>
+</div>
+<div class="botoes"><span id="transferencia-selecao" aria-live="polite"></span>
+<button type="button" id="limpar-atribuicoes" hidden>Voltar aos filtros por período</button></div>
+<fieldset>
+<legend>Atuação confirmada do destino, se ainda precisar ser registrada</legend>
+<div class="filtros">
+<label>Início de atuação <input name="atuacao_inicio" placeholder="AAAA.S"></label>
+<label>Fim da atuação <input name="atuacao_fim" placeholder="AAAA.S"></label>
+<label>Evidência da atuação <input name="atuacao_evidencia"></label>
+</div>
+</fieldset>
+<div class="filtros">
+<label>Justificativa da transferência <input name="justificativa" required></label>
+<label>Evidência da transferência <input name="evidencia" required></label>
+<button class="acao" type="submit">Prévia da transferência</button>
+</div>
+<div id="transferencia-avisos" aria-live="polite"></div>
+</form>
+</section>
+<section id="inconsistencias" class="stack" hidden>
+<h2>Inconsistências temporais</h2>
+<div class="botoes" id="categorias-ocorrencias" aria-label="Situação da revisão">
+<button type="button" data-categoria="pendente">Pendentes</button>
+<button type="button" data-categoria="resolvida">Resolvidas</button>
+<button type="button" data-categoria="todas">Todas</button>
+</div>
+<div class="filtros">
+<label>Pesquisa geral <input type="search" id="buscar-ocorrencias"></label>
+<button type="button" id="limpar-filtros-ocorrencias">Limpar todos os filtros</button>
+</div>
+<p id="contagem-ocorrencias" aria-live="polite"></p>
+<div id="ocorrencias"></div>
+<div class="filtros">
+<label>Registros por página <select id="tamanho-ocorrencias"><option>10</option><option selected>20</option><option>50</option><option>100</option></select></label>
+<button type="button" id="ocorrencias-anterior">Anterior</button>
+<span id="pagina-ocorrencias" aria-live="polite"></span>
+<button type="button" id="ocorrencias-proxima">Próxima</button>
+</div>
+<div class="botoes">
+<button type="button" id="selecionar-pagina-ocorrencias">Selecionar página atual</button>
+<button type="button" id="selecionar-filtradas">Selecionar todos os filtrados</button>
+<button type="button" id="limpar-ocorrencias-selecionadas">Limpar seleção</button>
+<button type="button" id="transferir-selecao">Transferir seleção filtrada</button>
+</div>
+<p id="contagem-atribuicoes" aria-live="polite"></p>
+</section>
+<section id="importacoes" class="stack" hidden>
+<h2>Acompanhamento das importações</h2><div><button id="atualizar-capturas">Atualizar capturas locais</button></div><div id="controle"></div>
+<div class="card stack"><h3>Importar períodos ou restaurar cadastro</h3>
+<form id="importar" class="filtros">
+<label>Formato <select name="tipo"><option value="csv">Períodos CSV</option><option value="json">Backup JSON</option></select></label>
+<label>Arquivo <input type="file" name="arquivo" required accept=".csv,.json"></label>
+<button class="acao" type="submit">Prévia da importação</button>
+</form>
+<p class="muted">CSV com separador ponto e vírgula, contendo <code>id;inicio;fim;evidencia</code>. Use <code>nome</code> em lugar de <code>id</code> somente quando a correspondência for inequívoca.</p>
+<div class="botoes"><a href="/backup/json">Backup JSON</a><a href="/backup/docentes.csv">Cadastro CSV</a><a href="/backup/correcoes.csv">Correções CSV</a></div>
+</div>
+</section>
+<section id="auditoria-pagina" class="stack" hidden><h2>Auditoria de alterações</h2>
+<div><button id="desfazer" disabled>Desfazer última operação</button></div><div id="auditoria"></div>
+</section>
+</main>
+<dialog id="cadastro-manual">
+<h2>Novo docente</h2>
+<form id="form-novo-docente" class="stack">
+<div class="filtros">
+<label>Nome completo <input name="nome" required></label>
+<label>ID SADHI (opcional) <input name="id_sadhi"></label>
+<label>Aliases separados por vírgulas <input name="aliases"></label>
+<label>Ingresso <input name="ingresso" placeholder="AAAA.S"></label>
+<label>Saída <input name="saida" placeholder="AAAA.S"></label>
+<label>Situação funcional <select name="situacao"><option value="desconhecido">Desconhecido</option><option value="ativo">Ativo</option>
+<option value="afastado">Afastado</option><option value="saiu do campus">Saiu do campus</option><option value="aposentado">Aposentado</option></select></label>
+<label>Elegível ao escalonamento atual <select name="elegivel_escalonamento"><option value="">Desconhecido</option><option value="sim">Sim</option><option value="nao">Não</option></select></label>
+<label>Observações <input name="observacoes"></label>
+<label>Evidências <input name="evidencia"></label>
+</div>
+<div class="botoes"><button type="button" id="cancelar-novo-docente">Cancelar</button>
+<button class="acao" type="submit">Prévia do cadastro</button></div>
+</form>
+</dialog>
+<dialog id="previa"><h2>Prévia da alteração</h2><div id="impacto"></div>
+<form method="dialog" class="botoes"><button value="cancelar">Cancelar</button><button class="acao" value="confirmar">Confirmar e salvar</button></form>
+</dialog>
+</body>
+</html>

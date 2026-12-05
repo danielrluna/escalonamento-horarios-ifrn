@@ -9,6 +9,7 @@ __pycache__/
 playwright/.auth/
 
 # Bancos de dados locais
+/backups/
 *.sqlite*
 *.db
 *.db-*
@@ -38,3 +39,23 @@ experiments/private/
 # Experimentos locais anteriores
 /experiments/EXP001_baseline/
 /experiments/EXP002_disponibilidade/
+
+# Relatórios da avaliação de propostas
+metricas_globais.json
+metricas_docentes.json
+metricas_docentes.csv
+dashboard_metricas.html
+
+# Relatórios com dados históricos locais
+metricas_historicas_globais.json
+metricas_historicas_docentes.json
+identidades_historicas.json
+divergencias_historicas.json
+rankings_historicos.json
+dashboard_historico.html
+horarios_historicos.json
+controle_historico.json
+divergencias_horarios_historicos.json
+historico_horarios.html
+cadastro_docentes.json
+validacao_temporal.json
