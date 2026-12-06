@@ -104,20 +104,21 @@ function vinculoCadastral(d) {
 }
 const participaCadastro = d => d.classificacao_efetiva === "real" && d.participa_alvo;
 
+const filtrosDocente = {
+  "filtro-classificacao": d => d.classificacao_efetiva,
+  "filtro-funcional": situacaoCadastral,
+  "filtro-vinculo": vinculoCadastral,
+  "filtro-cidade": d => d.cidade_id || "sem-cidade",
+  "filtro-participacao": d => participaCadastro(d) ? "sim" : "nao"
+};
+function filtrarDocentes(busca, filtros, prefixo = "") {
+  const termo = normal(busca.trim());
+  const ativos = Object.entries(filtros).map(([id,obter])=>[$(prefixo+id).value,obter]).filter(([v])=>v);
+  return dados.docentes.filter(d=>normal(d.nome).includes(termo) && ativos.every(([v,obter])=>obter(d) === v));
+}
 function filt() {
-  const termo = normal($("pesquisa").value.trim());
-  const filtros = {
-    "filtro-classificacao": d => d.classificacao_efetiva,
-    "filtro-funcional": situacaoCadastral,
-    "filtro-vinculo": vinculoCadastral,
-    "filtro-cidade": d => d.cidade_id || "sem-cidade",
-    "filtro-participacao": d => participaCadastro(d) ? "sim" : "nao",
-    situacao: d => d.situacao_validacao
-  };
-  const ativos = Object.entries(filtros).map(([id,obter])=>[$(id).value,obter]).filter(([valor])=>valor);
-  return dados.docentes.filter(d => normal(d.nome).includes(termo)
-    && ativos.every(([valor,obter])=>obter(d) === valor)
-    && (!$("pendencias").checked || d.situacao_validacao !== "confirmado"))
+  return filtrarDocentes($("pesquisa").value,{...filtrosDocente,situacao:d=>d.situacao_validacao})
+    .filter(d=>!$("pendencias").checked || d.situacao_validacao !== "confirmado")
     .sort((a,b) => {
       const obter = d => ordem === "primeiro" ? d.aparece[0] : ordem === "ultimo" ? d.aparece.at(-1)
         : ordem === "situacao" ? situacoesCadastrais[situacaoCadastral(d)] : d[ordem];
@@ -1201,9 +1202,11 @@ async function carregar() {
   alvo = dados.alvo;
   if (alvo) sessionStorage.setItem("semestre-alvo-ifrn",alvo);
   else sessionStorage.removeItem("semestre-alvo-ifrn");
-  $("alvo").disabled = !dados.opcoes_alvo.length;
-  $("alvo").replaceChildren(...dados.opcoes_alvo.map(s=>new Option(s)));
-  $("alvo").value = dados.alvo;
+  for (const id of ["alvo","alvo-rodizio"]) {
+    $(id).disabled = !dados.opcoes_alvo.length;
+    $(id).replaceChildren(...dados.opcoes_alvo.map(s=>new Option(s)));
+    $(id).value = dados.alvo;
+  }
   mostrarResumoCadastro();
   atualizarCadastrosPrioridade();
   mostrarDocentes();
@@ -1532,11 +1535,23 @@ $("limpar-filtros-ocorrencias").addEventListener("click",()=>{
 });
 for (const b of botoesMenu) b.addEventListener("click",()=>selecionar(b.dataset.aba));
 selecionar(aba);
-$("alvo").addEventListener("change",()=>{
-  alvo=$("alvo").value;
+for (const id of ["alvo","alvo-rodizio"]) $(id).addEventListener("change", async e=>{
+  alvo=e.currentTarget.value;
   marcadosPrioridade.clear();
-  sessionStorage.setItem("semestre-alvo-ifrn",alvo);
-  carregar().catch(e=>$("estado").textContent=e.message);
+  marcadosRodizio.clear();
+  for (const seletor of ["alvo","alvo-rodizio"]) $(seletor).disabled = true;
+  mostrarDocentesRodizio();
+  try {
+    await carregar();
+  } catch (erro) {
+    alvo = dados.alvo;
+    for (const seletor of ["alvo","alvo-rodizio"]) {
+      $(seletor).value = alvo;
+      $(seletor).disabled = !dados.opcoes_alvo.length;
+    }
+    mostrarDocentesRodizio();
+    $("estado").textContent = erro.message;
+  }
 });
 const filtrosEsquemas = $("filtros-esquemas");
 opcoes(filtrosEsquemas.elements.situacao,{"":"Todas",revisar:"A revisar",...statusEsquema},"revisar");
@@ -1579,6 +1594,11 @@ const rotuloCidade = cidade => cidade ? cidade.nome + " / " + cidade.uf : null;
 const distanciaCidade = cidade => cidade?.distancia_km ?? null;
 const rotuloReducao = valor => valor === true ? "Sim" : valor === false ? "Não" : "Não informado";
 const rotuloGrupo = id => dados.grupos_rodizio[id]?.nome;
+const grupoDoDocente = d => dados.grupos_por_docente[d.id];
+const marcadosRodizio = new Set();
+let idsAssociacao = [];
+const opcoesGrupos = () => Object.entries(dados.grupos_rodizio)
+  .sort(([,a],[,b])=>compararTexto(a.nome,b.nome)).map(([id,g])=>new Option(g.nome,id));
 
 function preencherCidades(campo, iniciais, atual = campo.value) {
   const cidades = [...cidadesPorId.values()].sort((a,b)=>compararTexto(rotuloCidade(a),rotuloCidade(b)));
@@ -1598,7 +1618,7 @@ function atualizarCadastrosPrioridade() {
   $("desfazer-residencia").hidden = !dados.auditoria[0]?.operacao.startsWith("Associação de cidade de residência");
   mostrarCidades();
   mostrarAtributos();
-  mostrarGrupos();
+  atualizarRodizio();
 }
 
 function mostrarCidades() {
@@ -1656,18 +1676,53 @@ $("associar-cidade").addEventListener("submit",e=>{
 $("limpar-selecao-cidade").addEventListener("click",()=>{marcados.clear();mostrarDocentes();});
 $("desfazer-residencia").addEventListener("click",()=>$("desfazer").click());
 
+function atualizarRodizio() {
+  preencherCidades($("rodizio-filtro-cidade"),[new Option("Todas",""),new Option("Cidade não informada","sem-cidade")]);
+  for (const id of Object.keys(filtrosDocente).filter(id=>id !== "filtro-cidade")) {
+    const filtro = $("rodizio-"+id);
+    const valorAnterior = filtro.value;
+    filtro.replaceChildren(...Array.from($(id).options,o=>new Option(o.text,o.value)));
+    filtro.value = valorAnterior;
+    filtro.disabled = $(id).disabled;
+    if (filtro.disabled) filtro.value = "";
+  }
+  const filtroGrupo = $("rodizio-filtro-grupo");
+  const valorAnterior = filtroGrupo.value;
+  filtroGrupo.replaceChildren(new Option("Todos",""),new Option("Sem grupo associado","sem-grupo"),...opcoesGrupos());
+  filtroGrupo.value = [...filtroGrupo.options].some(o=>o.value === valorAnterior) ? valorAnterior : "";
+  const disponiveis = new Set(dados.docentes.filter(podeEditarRodizio).map(d=>d.id));
+  for (const id of marcadosRodizio) if (!disponiveis.has(id)) marcadosRodizio.delete(id);
+  const operacao = dados.auditoria[0]?.operacao ?? "";
+  $("desfazer-associacao-rodizio").hidden = !/^(Associação|Remoção de associação) de rodízio/.test(operacao);
+  mostrarGrupos();
+  mostrarDocentesRodizio();
+}
 function abrirGrupo(id, sugestao = "") {
   if (!dados) return;
   grupoEmEdicao = id;
+  const grupo = dados.grupos_rodizio[id];
   $("titulo-grupo").textContent = id ? "Editar grupo de rodízio" : "Novo grupo de rodízio";
-  $("form-grupo").elements.nome.value = rotuloGrupo(id) || sugestao;
+  $("form-grupo").elements.nome.value = grupo?.nome || sugestao;
+  $("form-grupo").elements.observacoes.value = grupo?.observacoes ?? "";
   $("editar-grupo").showModal();
 }
+function consultarGrupo(id) {
+  $("filtros-rodizio").reset();
+  $("rodizio-filtro-grupo").value = id;
+  mostrarDocentesRodizio();
+  $("pesquisa-rodizio").focus();
+}
 function mostrarGrupos() {
-  const grupos = Object.entries(dados.grupos_rodizio).sort((a,b)=>compararTexto(a[1].nome,b[1].nome));
-  $("grupos-rodizio").replaceChildren(grupos.length ? tabela(["Grupo","Cadastro"],grupos.map(([id,g])=>[
-    g.nome,botao("Editar",()=>abrirGrupo(id))
-  ])) : no("p","Nenhum grupo cadastrado."));
+  const grupos = Object.entries(dados.grupos_rodizio).sort(([,a],[,b])=>compararTexto(a.nome,b.nome));
+  const contagens = new Map();
+  for (const id of Object.values(dados.grupos_por_docente)) contagens.set(id,(contagens.get(id) || 0)+1);
+  $("grupos-rodizio").replaceChildren(grupos.length ? tabela(["Grupo","Observações","Associados no semestre","Cadastro"],grupos.map(([id,g])=>{
+    const total = contagens.get(id) || 0;
+    const consultar = botao(fmt(total),()=>consultarGrupo(id));
+    consultar.setAttribute("aria-label","Consultar associados de "+g.nome+" ("+total+")");
+    consultar.disabled = !dados.alvo;
+    return [g.nome,g.observacoes,consultar,botao("Editar",()=>abrirGrupo(id))];
+  })) : no("p","Nenhum grupo cadastrado."));
   const porCidade = new Map();
   for (const d of dados.atributos_prioridade) {
     if (!d.cidade_id) continue;
@@ -1678,14 +1733,83 @@ function mostrarGrupos() {
     const cidade = rotuloCidade(cidadesPorId.get(id));
     return [cidade,nomes.join(", "),botao("Usar sugestão",()=>abrirGrupo(undefined,cidade))];
   });
-  $("sugestoes-rodizio").replaceChildren(...(sugestoes.length ? [tabela(["Cidade sugerida","Docentes elegíveis","Grupo"],sugestoes)] : []));
+  $("sugestoes-rodizio").hidden = !sugestoes.length;
+  $("tabela-sugestoes-rodizio").replaceChildren(...(sugestoes.length ? [tabela(["Cidade sugerida","Docentes elegíveis","Grupo"],sugestoes)] : []));
+}
+const podeEditarRodizio = d => d.elegivel_alvo || !!grupoDoDocente(d);
+function filtrarRodizio() {
+  return filtrarDocentes($("pesquisa-rodizio").value,{
+    ...filtrosDocente,"filtro-grupo":d=>grupoDoDocente(d) || "sem-grupo"
+  },"rodizio-");
+}
+function mostrarDocentesRodizio() {
+  if (!dados) return;
+  const filtrados = filtrarRodizio();
+  const habilitado = !!dados.alvo && dados.alvo === alvo;
+  const selecionaveis = habilitado ? filtrados.filter(podeEditarRodizio) : [];
+  const n = selecionaveis.filter(d=>marcadosRodizio.has(d.id)).length;
+  const fora = marcadosRodizio.size - n;
+  const todos = selecaoCheck("Selecionar todos os docentes disponíveis no filtro",n > 0 && n === selecionaveis.length,marcar=>{
+    for (const d of selecionaveis) marcar ? marcadosRodizio.add(d.id) : marcadosRodizio.delete(d.id);
+    mostrarDocentesRodizio();
+  });
+  todos.disabled = !selecionaveis.length;
+  todos.indeterminate = n > 0 && n < selecionaveis.length;
+  $("selecao-rodizio").textContent = fmt(filtrados.length)+" no filtro · "+fmt(n)+" selecionado(s) no filtro"
+    +(fora ? " · "+fmt(fora)+" fora do filtro, excluído(s) do lote." : ".");
+  $("gerenciar-rodizio-lote").disabled = !n;
+  const colunas = [todos,"Docente","Cidade de residência","Distância até o campus (km)","CH do semestre-alvo (h/a)",
+    "Redução de CH","Grupo atual","Classificação","Situação funcional","Vínculo com o campus",
+    "Participa do alvo","Elegível no alvo","Associação"];
+  const linhas = filtrados.map(d=>{
+    const check = selecaoCheck("Selecionar "+d.nome,marcadosRodizio.has(d.id),marcar=>{
+      if (marcar) marcadosRodizio.add(d.id); else marcadosRodizio.delete(d.id);
+      mostrarDocentesRodizio();
+    });
+    const acao = botao("Editar associação",()=>abrirAssociacaoRodizio([d]));
+    check.disabled = acao.disabled = !habilitado || !podeEditarRodizio(d);
+    const cidade = cidadesPorId.get(d.cidade_id);
+    return [check,d.nome,rotuloCidade(cidade),distanciaCidade(cidade),dados.alvo ? d.carga_alvo : null,
+      rotuloReducao(dados.reducoes_por_docente[d.id]),rotuloGrupo(grupoDoDocente(d)),
+      classesDoc[d.classificacao_efetiva],situacoesCadastrais[situacaoCadastral(d)],vinculosCadastrais[vinculoCadastral(d)],
+      dados.alvo ? participaCadastro(d) ? "Sim" : "Não" : null,
+      dados.alvo ? d.elegivel_alvo ? "Sim" : "Não" : null,acao];
+  });
+  $("docentes-rodizio").replaceChildren(linhas.length ? tabela(colunas,linhas) : no("p","Nenhum docente corresponde aos filtros."));
+}
+function abrirAssociacaoRodizio(docentes) {
+  if (!docentes.length || !dados.alvo || dados.alvo !== alvo) return;
+  const campo = $("form-associacao-rodizio").elements.grupo_id;
+  campo.replaceChildren(new Option("Escolha uma opção",""));
+  if (docentes.some(grupoDoDocente)) campo.append(new Option("Remover associação","sem-grupo"));
+  if (docentes.every(d=>d.elegivel_alvo)) campo.append(...opcoesGrupos());
+  if (docentes.length === 1) campo.value = grupoDoDocente(docentes[0]) && docentes[0].elegivel_alvo ? grupoDoDocente(docentes[0]) : "";
+  idsAssociacao = docentes.map(d=>d.id);
+  $("escopo-associacao-rodizio").textContent = dados.alvo+" · "+(docentes.length === 1 ? docentes[0].nome : docentes.length+" docentes");
+  $("editar-associacao-rodizio").showModal();
 }
 $("novo-grupo").addEventListener("click",()=>abrirGrupo());
 $("form-grupo").addEventListener("submit",e=>{
   e.preventDefault();
   $("editar-grupo").close();
-  previsualizar({tipo:"grupo_rodizio",id:grupoEmEdicao,campos:{nome:valor(e.currentTarget,"nome")}});
+  previsualizar({tipo:"grupo_rodizio",id:grupoEmEdicao,
+    campos:{nome:valor(e.currentTarget,"nome"),observacoes:valor(e.currentTarget,"observacoes") || null}});
 });
+$("form-associacao-rodizio").addEventListener("submit",e=>{
+  e.preventDefault();
+  const grupo = valor(e.currentTarget,"grupo_id");
+  $("editar-associacao-rodizio").close();
+  previsualizar({tipo:"atributos_prioridade",ids:idsAssociacao,campos:{grupo_id:grupo === "sem-grupo" ? null : grupo}});
+});
+$("gerenciar-rodizio-lote").addEventListener("click",()=>abrirAssociacaoRodizio(
+  filtrarRodizio().filter(d=>marcadosRodizio.has(d.id) && podeEditarRodizio(d))
+));
+$("limpar-selecao-rodizio").addEventListener("click",()=>{marcadosRodizio.clear();mostrarDocentesRodizio();});
+$("desfazer-associacao-rodizio").addEventListener("click",()=>$("desfazer").click());
+$("pesquisa-rodizio").addEventListener("input",mostrarDocentesRodizio);
+$("filtros-rodizio").addEventListener("input",mostrarDocentesRodizio);
+$("filtros-rodizio").addEventListener("submit",e=>e.preventDefault());
+$("filtros-rodizio").addEventListener("reset",()=>setTimeout(mostrarDocentesRodizio,0));
 
 function mostrarAtributos() {
   const registros = dados.atributos_prioridade;
@@ -1748,13 +1872,10 @@ function abrirAtributos(ids, registro) {
   const f = $("form-atributos");
   f.reset();
   $("escopo-atributos").textContent = dados.alvo+" · "+(registro?.nome || ids.length+" docente(s)");
-  f.elements.grupo_id.replaceChildren(new Option("Preservar",""),new Option("Sem grupo","sem-grupo"),
-    ...Object.entries(dados.grupos_rodizio).map(([id,g])=>new Option(g.nome,id)));
   if (registro) {
     const a = registro.atributos;
     f.elements.reducao.value = a.reducao === true ? "sim" : a.reducao === false ? "nao" : "desconhecida";
     f.elements.horas_reducao.value = a.horas_reducao ?? "";
-    f.elements.grupo_id.value = a.grupo_id || "sem-grupo";
   }
   $("editar-atributos").showModal();
 }
@@ -1765,11 +1886,10 @@ $("form-atributos").elements.horas_reducao.addEventListener("input",()=>{
 $("form-atributos").addEventListener("submit",e=>{
   e.preventDefault();
   const f = e.currentTarget;
-  const reducao = valor(f,"reducao"), grupo = valor(f,"grupo_id");
+  const reducao = valor(f,"reducao");
   const campos = {};
   if (reducao) campos.reducao = reducao === "desconhecida" ? null : reducao === "sim";
   if (f.elements.usar_horas.checked) campos.horas_reducao = valor(f,"horas_reducao") ? f.elements.horas_reducao.valueAsNumber : null;
-  if (grupo) campos.grupo_id = grupo === "sem-grupo" ? null : grupo;
   $("editar-atributos").close();
   previsualizar({tipo:"atributos_prioridade",ids:idsEmEdicao,campos});
 });
@@ -1780,9 +1900,17 @@ for (const b of document.querySelectorAll("[data-fechar]")) {
   b.addEventListener("click",()=>$(b.dataset.fechar).close());
 }
 function mostrarPreviaPrioridades(pedido,mudancas) {
+  if (pedido.tipo === "atributos_prioridade" && Object.hasOwn(pedido.campos,"grupo_id")) {
+    $("impacto").append(tabela(["Docente","Alteração","Grupo atual","Grupo de destino"],mudancas.map(m=>{
+      const atual = m.antes?.grupo_id, destino = m.depois?.grupo_id;
+      const acao = atual && destino ? "Transferência" : destino ? "Associação" : "Remoção";
+      return [m.nome,acao,rotuloGrupo(atual) || "Sem grupo",rotuloGrupo(destino) || "Sem grupo"];
+    })));
+    return;
+  }
   const rotular = registro => {
     if (!registro) return null;
-    if (pedido.tipo === "grupo_rodizio") return registro.nome;
+    if (pedido.tipo === "grupo_rodizio") return [registro.nome,registro.observacoes].filter(Boolean).join(" · ");
     if (pedido.tipo === "atributos_prioridade") {
       return [ "Redução: "+rotuloReducao(registro.reducao),
         "Horas: "+fmt(registro.horas_reducao),"Grupo: "+fmt(rotuloGrupo(registro.grupo_id)) ].join(" · ");

@@ -63,6 +63,7 @@ def validar_prioridades(estado):
         if nome in nomes_grupos:
             raise ValueError("Já existe um grupo com esse nome.")
         nomes_grupos.add(nome)
+        texto(grupo.get("observacoes"), "Informe as observações em texto.", obrigatorio=False)
     for cidade in mapa(estado, "residencias").values():
         referencia(cidade, cidades, "Selecione uma cidade cadastrada.")
     for semestre, registros in mapa(estado, "atributos_prioridade").items():
@@ -98,6 +99,14 @@ def alterar_prioridades(estado, docentes, pedido):
         if tipo == "cidade":
             registro.update(uf=campos["uf"].strip().upper(), distancia_km=campos["distancia_km"],
                             fonte=texto(campos.get("fonte"), "Informe a fonte em texto.", obrigatorio=False))
+        else:
+            registro = dict(registros.get(identificador, {}), nome=nome)
+            if "observacoes" in campos:
+                observacoes = texto(campos["observacoes"], "Informe as observações em texto.", obrigatorio=False)
+                if observacoes:
+                    registro["observacoes"] = observacoes
+                else:
+                    registro.pop("observacoes", None)
         registros[identificador or uuid4().hex] = registro
         return ("Edição" if identificador else "Cadastro") + (
             f" de cidade: {nome}/{registro['uf']}" if tipo == "cidade" else f" de grupo de rodízio: {nome}")
@@ -111,14 +120,19 @@ def alterar_prioridades(estado, docentes, pedido):
         return f"Associação de cidade de residência para {len(ids)} docente(s)"
 
     alvo = pedido.get("alvo")
-    if not alvo or any(not docentes[i]["elegivel_alvo"] for i in ids):
-        raise ValueError("Selecione somente docentes reais elegíveis no semestre-alvo.")
+    if not alvo:
+        raise ValueError("Selecione o semestre-alvo.")
     campos = pedido["campos"]
     if not campos or set(campos) - {"reducao", "horas_reducao", "grupo_id"}:
         raise ValueError("Selecione os atributos do semestre que deseja alterar.")
     registros = estado.setdefault("atributos_prioridade", {}).setdefault(alvo, {})
+    somente_grupo = campos.keys() == {"grupo_id"}
+    removendo_grupo = somente_grupo and campos["grupo_id"] is None
     for identificador in ids:
-        registro = dict(registros.get(identificador, {}), **campos)
+        anterior = registros.get(identificador, {})
+        if not docentes[identificador]["elegivel_alvo"] and not (removendo_grupo and anterior.get("grupo_id")):
+            raise ValueError("Novas associações e atributos exigem docentes reais elegíveis no semestre-alvo.")
+        registro = dict(anterior, **campos)
         if campos.get("reducao") is False and "horas_reducao" not in campos:
             registro.pop("horas_reducao", None)
         registro = {k: v for k, v in registro.items() if v is not None}
@@ -126,6 +140,9 @@ def alterar_prioridades(estado, docentes, pedido):
             registros[identificador] = registro
         else:
             registros.pop(identificador, None)
+    if somente_grupo:
+        acao = "Remoção de associação de rodízio" if removendo_grupo else "Associação de rodízio"
+        return f"{acao} de {len(ids)} docente(s) em {alvo}"
     return f"Edição dos atributos de {len(ids)} docente(s) em {alvo}"
 
 
@@ -162,7 +179,11 @@ def cadastro_prioridades(estado, docentes, linhas_historicas, alvo):
         linhas.append(dict(id=d["id"], nome=d["nome"], carga_alvo=d["carga_alvo"], cidade_id=d["cidade_id"],
                            distancia_km=distancia, atributos=atributos, ultimo_esquema=esquema,
                            pendencias=pendencias, **{k: historico[k] for k in METRICAS}))
-    return dict(cidades=list(cidades.values()), grupos_rodizio=grupos, atributos_prioridade=linhas)
+    grupos_por_docente = {i: r["grupo_id"] for i, r in registros.items() if r.get("grupo_id")}
+    reducoes_por_docente = {i: r["reducao"] for i, r in registros.items() if r.get("reducao") is not None}
+    return dict(cidades=list(cidades.values()), grupos_rodizio=grupos,
+                grupos_por_docente=grupos_por_docente, reducoes_por_docente=reducoes_por_docente,
+                atributos_prioridade=linhas)
 
 
 def previa_prioridades(antes, depois, docentes, pedido):
