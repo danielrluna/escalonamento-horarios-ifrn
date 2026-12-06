@@ -19,7 +19,7 @@ from collections import defaultdict
 from flask import Flask, Response, abort, g, jsonify, request, send_file, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from autenticacao_gestao import configurar_autenticacao, validar_formulario
+from autenticacao_gestao import configurar_autenticacao, validar_csrf, validar_formulario, validar_origem
 from configuracao_gestao import Configuracao, carregar_configuracao
 from snapshots_gestao import exportar, trava_instancia, validar_caminhos
 
@@ -139,19 +139,17 @@ def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_ini
             return dict(atual(banco))
 
     def exigir_token():
-        if not secrets.compare_digest(request.headers.get("X-Gestao-Local", "").encode(), csrf().encode()):
-            abort(403)
+        validar_csrf(request.headers.get("X-Gestao-Local", ""), csrf())
         if not request.is_json:
             abort(415)
-        if request.headers.get("Origin") not in (None, request.host_url.rstrip("/")):
-            abort(403)
+        validar_origem()
 
     @app.after_request
     def resposta_privada(resposta):
         resposta.headers["Cache-Control"] = "no-store"
         resposta.headers["X-Content-Type-Options"] = "nosniff"
         resposta.headers["X-Frame-Options"] = "SAMEORIGIN"
-        resposta.headers["Referrer-Policy"] = "no-referrer"
+        resposta.headers["Referrer-Policy"] = "same-origin"
         if config.online and request.is_secure:
             resposta.headers["Strict-Transport-Security"] = "max-age=31536000"
             resposta.headers["Content-Security-Policy"] = (

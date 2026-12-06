@@ -6,7 +6,7 @@ import time
 from contextlib import closing
 from datetime import timedelta
 
-from flask import abort, jsonify, redirect, render_template_string, request, session, url_for
+from flask import abort, current_app, jsonify, redirect, render_template_string, request, session, url_for
 from werkzeug.security import check_password_hash
 
 DURACAO = 1800
@@ -56,15 +56,19 @@ def configurar_autenticacao(app, config):
                 if banco.execute("SELECT 1 FROM sessoes WHERE id=? AND expira>? AND credencial=?",
                                  (sid, int(time.time()), credencial)).fetchone():
                     return
-        session.clear()
+            session.clear()
         if request.method == "GET" and request.endpoint == "inicio":
             return redirect(url_for("login"))
+        registrar_recusa("sessao_invalida" if sid else "sessao_ausente")
         return jsonify(erro="Autenticação necessária."), 401
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
         aviso, status = None, 200
         if request.method == "POST":
+            if "csrf" not in session:
+                registrar_recusa("sessao_ausente")
+                abort(403)
             validar_formulario(csrf)
             agora = int(time.time())
             with closing(sqlite3.connect(db)) as banco, banco:
@@ -103,8 +107,22 @@ def configurar_autenticacao(app, config):
     return csrf
 
 
-def validar_formulario(csrf):
-    if not secrets.compare_digest(request.form.get("csrf", "").encode(), csrf().encode()):
+def registrar_recusa(motivo):
+    current_app.logger.warning("gestao_recusa motivo=%s endpoint=%s", motivo, request.endpoint or "desconhecido")
+
+
+def validar_csrf(recebido, esperado):
+    if not secrets.compare_digest(recebido.encode(), esperado.encode()):
+        registrar_recusa("csrf_invalido")
         abort(403)
+
+
+def validar_origem():
     if request.headers.get("Origin") not in (None, request.host_url.rstrip("/")):
+        registrar_recusa("origem_invalida")
         abort(403)
+
+
+def validar_formulario(csrf):
+    validar_csrf(request.form.get("csrf", ""), csrf())
+    validar_origem()

@@ -139,6 +139,27 @@ class HospedagemTest(unittest.TestCase):
         self.assertEqual(cliente.post("/logout",base_url=HTTPS,data={"csrf":csrf}).status_code,303)
         self.assertEqual(cliente.get("/api/estado",base_url=HTTPS).status_code,401)
 
+    def test_login_recusa_sem_expor_dados(self):
+        cliente = self.web(self.online())
+        formulario = {"csrf":"token-incorreto-ficticio","usuario":"admin","senha":SENHA}
+        with self.assertLogs(cliente.application.logger,level="WARNING") as logs:
+            self.assertEqual(cliente.post("/login",base_url=HTTPS,data=formulario).status_code,403)
+            pagina = cliente.get("/login",base_url=HTTPS)
+            self.assertEqual(pagina.headers["Referrer-Policy"], "same-origin")
+            self.assertEqual(cliente.post("/login",base_url=HTTPS,data=formulario).status_code,403)
+            csrf = re.search(r'name="csrf" value="([^"]+)"',pagina.text)[1]
+            self.assertEqual(cliente.get("/favicon.ico",base_url=HTTPS).status_code,401)
+            for origem in ("null","https://other.test"):
+                self.assertEqual(cliente.post("/login",base_url=HTTPS,data={**formulario,"csrf":csrf},
+                                              headers={"Origin":origem}).status_code,403)
+        self.assertEqual([linha.rsplit("motivo=",1)[1] for linha in logs.output],[
+            "sessao_ausente endpoint=login","csrf_invalido endpoint=login",
+            "sessao_ausente endpoint=desconhecido","origem_invalida endpoint=login","origem_invalida endpoint=login",
+        ])
+        self.assertFalse(any(v in "\n".join(logs.output) for v in (SENHA,csrf,formulario["csrf"],"https://other.test")))
+        self.assertEqual(cliente.post("/login",base_url=HTTPS,data={**formulario,"csrf":csrf},
+                                      headers={"Origin":HTTPS}).status_code,303)
+
     def test_limite_persistente_de_login(self):
         config = self.online()
         for _ in range(5):
