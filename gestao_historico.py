@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from cadastro_historico import INVALIDAS, corresponde, limites, situacao, validar_cadastro
+from prioridades_docentes import OPERACOES, alterar_prioridades, associar_cidade
 from validar_historico import BLOCOS_SEMANAIS, ROTULOS_ESQUEMAS, chave_nome, inferir_esquema
 
 APP_ID = 0x49465247
@@ -135,7 +136,7 @@ def docente_editavel(linha):
         "cadastrado", "aparece", "semestres_observados", "inconsistencias", "semestres_confirmados", "semestres_validados", "situacao_validacao",
         "classificacao_efetiva", "carga_alvo", "nascido_de_oferta", "ajuste_alvo", "participa_alvo",
         "elegivel_alvo", "categoria_alvo", "candidato_identidade", "conflito_identidade",
-        "origem_identidade", "identidade_docente",
+        "origem_identidade", "identidade_docente", "cidade_id",
     )}
 
 
@@ -147,7 +148,7 @@ def nome_para_comparar(nome):
 def novo_docente(campos, disponiveis):
     if set(campos) - CAMPOS:
         raise ValueError("O cadastro contém campos desconhecidos.")
-    nome = campos.get("nome", "").strip()
+    nome = (campos.get("nome") or "").strip()
     if not nome:
         raise ValueError("Informe o nome do docente.")
     id_sadhi = (campos.get("id_sadhi") or "").strip() or None
@@ -286,9 +287,20 @@ def propor(estado, disponiveis, pedido, momento, pacote=None):
     tipo = pedido["tipo"]
     por_id = {d["id"]: d for d in disponiveis}
     docentes = {d["id"]: docente_editavel(d) for d in estado["docentes"]}
+    if tipo in OPERACOES:
+        rotulo = alterar_prioridades(estado, por_id, pedido)
+        if tipo == "residencia" and pedido["cidade_id"]:
+            for chave in pedido["ids"]:
+                linha = por_id[chave]
+                # Perfis apenas de oferta precisam continuar no cadastro ao trocar o alvo.
+                if not linha["aparece"] and not linha["cadastrado"]:
+                    docentes[chave] = docente_editavel(linha)
+            estado["docentes"] = list(docentes.values())
+        return validar_cadastro(estado), rotulo
     if tipo == "novo_docente":
         d = novo_docente(pedido["docente"], disponiveis)
         docentes[d["id"]] = d
+        associar_cidade(estado, d["id"], pedido.get("cidade_id"))
         rotulo = "Cadastro manual de " + d["nome"]
     elif tipo == "transferencia":
         regra, destino = preparar_transferencia(estado, disponiveis, pedido, momento, pacote)
@@ -353,7 +365,7 @@ def propor(estado, disponiveis, pedido, momento, pacote=None):
         # A revisão anterior guarda a classificação e a fonte anteriores.
         d.setdefault("esquemas_por_semestre", {})[semestre] = dict(valor=valor, alterada_em=momento, **fonte)
         rotulo = f"Correção de esquema de {d['nome']} em {semestre}"
-    elif tipo in ("lote", "edicao"):
+    elif tipo in ("lote", "edicao", "editar_cadastro"):
         ids = list(dict.fromkeys(pedido["ids"]))
         if not ids or set(ids) - por_id.keys():
             raise ValueError("Selecione docentes disponíveis no histórico.")
@@ -364,10 +376,24 @@ def propor(estado, disponiveis, pedido, momento, pacote=None):
             raise ValueError("Nome, ID SADHI e aliases só podem ser editados individualmente.")
         for chave in ids:
             d = docentes.setdefault(chave, docente_editavel(por_id[chave]))
-            if any(campos.get(k) and campos[k] != d.get(k) for k in ("ingresso", "saida")) and (
+            if tipo != "editar_cadastro" and any(campos.get(k) and campos[k] != d.get(k) for k in ("ingresso", "saida")) and (
                 not isinstance(campos.get("evidencia"), str) or not campos["evidencia"].strip()
             ):
                 raise ValueError("Informe a evidência para alterar a data de ingresso ou saída.")
+            if tipo == "editar_cadastro":
+                if len(ids) != 1 or set(campos) - {"nome", "id_sadhi", "situacao", "ingresso", "saida", "observacoes"}:
+                    raise ValueError("Selecione os campos do cadastro individual.")
+                if "situacao" in campos and campos["situacao"] not in SITUACOES | {None, d.get("situacao")}:
+                    raise ValueError("Escolha uma situação funcional disponível.")
+                id_sadhi = campos.get("id_sadhi")
+                if id_sadhi and id_sadhi.isdecimal():
+                    campos["id_sadhi"] = "sadhi:" + id_sadhi
+                novos = {k: campos[k] for k in ("nome", "id_sadhi") if k in campos and campos[k] != d.get(k)}
+                if novos:
+                    novos.setdefault("nome", d["nome"])
+                    novo_docente(novos, [outro for outro in disponiveis if outro["id"] != chave])
+                if "cidade_id" in pedido:
+                    associar_cidade(estado, chave, pedido["cidade_id"])
             d.update(campos)
             if "ajuste_alvo" in pedido:
                 semestre = pedido["alvo"]
@@ -419,6 +445,9 @@ def propor(estado, disponiveis, pedido, momento, pacote=None):
     elif tipo == "json":
         novo = validar_cadastro(json.loads(pedido["conteudo"]))
         estado["correcoes"] = novo["correcoes"]
+        for campo in ("cidades", "residencias", "grupos_rodizio", "atributos_prioridade"):
+            if campo in novo:
+                estado[campo] = novo[campo]
         docentes = {d["id"]: d for d in novo["docentes"]}
         rotulo = "Restauração do cadastro por JSON"
     else:

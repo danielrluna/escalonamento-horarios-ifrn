@@ -244,7 +244,7 @@ def detalhe_semestres(serie, semestres, cargas, conferidos, apurados, sem_aulas,
     return detalhes
 
 
-def diagnosticar(pacote, docentes, alvo):
+def diagnosticar(pacote, docentes, alvo, *, incluir_linhas=False):
     por_id = {d["id"]: d for d in docentes}
     por_nome = defaultdict(list)
     for d in docentes:
@@ -426,6 +426,7 @@ def diagnosticar(pacote, docentes, alvo):
         denominador=sum(s["carga_validada"] or 0 for s in series_nao_genericas),
     )
     return dict(
+        **({"linhas_historicas": {r["id"]: r for r in linhas}} if incluir_linhas else {}),
         qualidade=dict(identificadas=identificadas_atr, validadas=validadas_atr,
                        pendentes=temporais_pendentes, genericas=genericas,
                        desconhecidas=desconhecidas, autoria_pendente=len(pendencias_autoria)),

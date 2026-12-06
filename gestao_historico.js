@@ -4,7 +4,7 @@ const token = document.querySelector('meta[name="token-local"]').content;
 const fmt = v => v == null ? "—" : typeof v === "number" ? new Intl.NumberFormat("pt-BR", {maximumFractionDigits:2}).format(v) : v;
 const normal = v => String(v ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR");
 const valor = (form, campo) => String(form.elements.namedItem(campo).value).trim();
-let dados, aba = "dashboard", edicao, ordem = "nome", sentido = 1, chavePrevia, pedidoPrevia, ocupada = false;
+let dados, aba = "dashboard", ordem = "nome", sentido = 1, chavePrevia, pedidoPrevia, ocupada = false;
 const marcados = new Set(), atribuicoesMarcadas = new Set();
 let selecaoExata = [], cadastroDestino = false, selecionarNovoDestino = null;
 
@@ -49,43 +49,134 @@ async function api(path, body) {
   if (!resposta.ok) throw Object.assign(new Error(json.erro || "Falha na operação."), json, {status:resposta.status});
   return json;
 }
+const menu = $("secoes");
+const atalhosValidacao = $("atalhos-validacao");
+const categoriasMenu = [...menu.querySelectorAll("details")];
+const botoesMenu = [...menu.querySelectorAll("[data-aba]"), ...atalhosValidacao.querySelectorAll("[data-aba]")];
+for (const grupo of categoriasMenu) {
+  const salvo = sessionStorage.getItem("gestao-menu-" + grupo.id);
+  if (salvo !== null) grupo.open = salvo === "aberto";
+  grupo.addEventListener("toggle", () => {
+    if (grupo.hasAttribute("data-atual") && !grupo.open) grupo.open = true;
+    sessionStorage.setItem("gestao-menu-" + grupo.id, grupo.open ? "aberto" : "fechado");
+  });
+}
+
 function selecionar(secao, forcar = false) {
   aba = secao;
-  for (const id of ["dashboard","cadastro","validacao-historica","regras","transferencias","inconsistencias","pendencias-autoria","prioridades","importacoes","auditoria-pagina","diagnostico"]) $(id).hidden = id !== aba;
-  $("historico-web").hidden = !["turma","docente"].includes(aba);
-  for (const b of $("secoes").querySelectorAll("button")) b.setAttribute("aria-current", String(b.dataset.aba === aba));
-  if (!$("historico-web").hidden && dados) {
+  const historico = ["turma","docente"].includes(aba);
+  for (const pagina of $("conteudo-gestao").querySelectorAll(":scope > section")) {
+    pagina.hidden = pagina.id === "historico-web" ? !historico : pagina.id !== aba;
+  }
+  const botaoAtual = botoesMenu.find(b => b.dataset.aba === aba);
+  const categoria = botaoAtual?.closest("details")?.id || botaoAtual?.closest("[data-categoria-menu]")?.dataset.categoriaMenu;
+  for (const grupo of categoriasMenu) {
+    grupo.toggleAttribute("data-atual", grupo.id === categoria);
+    if (grupo.id === categoria) grupo.open = true;
+  }
+  for (const b of botoesMenu) {
+    if (b.dataset.aba === aba) b.setAttribute("aria-current","page");
+    else b.removeAttribute("aria-current");
+  }
+  atalhosValidacao.hidden = ![...atalhosValidacao.querySelectorAll("[data-aba]")].some(b => b.dataset.aba === aba);
+  if (historico && dados) {
     const url = "/historico?modo=" + aba + "&revisao=" + dados.revisao;
     if (forcar || $("visualizador").getAttribute("src") !== url) $("visualizador").src = url;
   }
 }
+
+const situacoesCadastrais = {
+  ativo:"Ativo", afastado:"Afastado", "saiu do campus":"Saiu do campus",
+  aposentado:"Aposentado", desconhecido:"Desconhecido"
+};
+const vinculosCadastrais = {vinculado:"Vinculado", desligado:"Desligado", desconhecido:"Desconhecido"};
+const pessoaNoCadastro = d => !["generico","desconhecida"].includes(d.classificacao_efetiva);
+function situacaoCadastral(d) {
+  const situacao = normal(d.situacao).trim();
+  return Object.hasOwn(situacoesCadastrais,situacao) ? situacao : "desconhecido";
+}
+function vinculoCadastral(d) {
+  if (!pessoaNoCadastro(d)) return "desconhecido";
+  const situacao = situacaoCadastral(d);
+  if (["ativo","afastado"].includes(situacao)) return "vinculado";
+  if (["saiu do campus","aposentado"].includes(situacao)) return "desligado";
+  return "desconhecido";
+}
+const participaCadastro = d => d.classificacao_efetiva === "real" && d.participa_alvo;
+
 function filt() {
   const termo = normal($("pesquisa").value.trim());
+  const filtros = {
+    "filtro-classificacao": d => d.classificacao_efetiva,
+    "filtro-funcional": situacaoCadastral,
+    "filtro-vinculo": vinculoCadastral,
+    "filtro-cidade": d => d.cidade_id || "sem-cidade",
+    "filtro-participacao": d => participaCadastro(d) ? "sim" : "nao",
+    situacao: d => d.situacao_validacao
+  };
+  const ativos = Object.entries(filtros).map(([id,obter])=>[$(id).value,obter]).filter(([valor])=>valor);
   return dados.docentes.filter(d => normal(d.nome).includes(termo)
-    && (!$("situacao").value || d.situacao_validacao === $("situacao").value)
-    && (!$("semestre").value || d.aparece.includes($("semestre").value))
+    && ativos.every(([valor,obter])=>obter(d) === valor)
     && (!$("pendencias").checked || d.situacao_validacao !== "confirmado"))
     .sort((a,b) => {
-      const av = ordem === "primeiro" ? a.aparece[0] : ordem === "ultimo" ? a.aparece.at(-1) : a[ordem];
-      const bv = ordem === "primeiro" ? b.aparece[0] : ordem === "ultimo" ? b.aparece.at(-1) : b[ordem];
+      const obter = d => ordem === "primeiro" ? d.aparece[0] : ordem === "ultimo" ? d.aparece.at(-1)
+        : ordem === "situacao" ? situacoesCadastrais[situacaoCadastral(d)] : d[ordem];
+      const av = obter(a), bv = obter(b);
       return sentido * (typeof av === "number" ? av - bv : String(av ?? "").localeCompare(String(bv ?? ""), "pt-BR"));
     });
 }
+function selecaoCadastro(filtrados = filt()) {
+  return filtrados.filter(d => marcados.has(d.id)).map(d => d.id);
+}
+function mostrarResumoCadastro() {
+  const registros = dados.docentes;
+  const docentes = registros.filter(pessoaNoCadastro);
+  const indicadores = [
+    ["Registros cadastrados",registros.filter(d=>d.cadastrado).length],
+    ["Docentes reais",docentes.filter(d=>d.classificacao_efetiva === "real").length],
+    ["Em atividade no campus",docentes.filter(d=>situacaoCadastral(d) === "ativo").length],
+    ["Afastados",docentes.filter(d=>situacaoCadastral(d) === "afastado").length],
+    ["Históricos desligados",docentes.filter(d=>
+      (d.classificacao_efetiva === "historico" || d.aparece.length) && vinculoCadastral(d) === "desligado").length],
+    ["Registros genéricos",registros.filter(d=>d.classificacao_efetiva === "generico").length],
+    ["Com cidade informada",docentes.filter(d=>d.cidade_id).length],
+    ["Sem cidade informada",docentes.filter(d=>!d.cidade_id).length],
+    ["Com situação funcional desconhecida",docentes.filter(d=>situacaoCadastral(d) === "desconhecido").length],
+    ["Com vínculo desconhecido",docentes.filter(d=>vinculoCadastral(d) === "desconhecido").length]
+  ];
+  $("contadores-cadastro").replaceChildren(...indicadores.map(([nome,n])=>{
+    const grupo = no("div");
+    grupo.append(no("dt",nome),no("dd",n));
+    return grupo;
+  }));
+  $("rotulo-filtro-participacao").textContent = dados.alvo ? "Participação em " + dados.alvo : "Participação no semestre-alvo";
+  $("filtro-participacao").disabled = !dados.alvo;
+  if (!dados.alvo) $("filtro-participacao").value = "";
+}
 function mostrarDocentes() {
+  if (!dados) return;
   const filtrados = filt();
   const todos = no("input");
   todos.type = "checkbox";
   todos.setAttribute("aria-label","Selecionar todos os registros filtrados");
-  const n = filtrados.filter(d => marcados.has(d.id)).length;
+  const n = selecaoCadastro(filtrados).length;
   todos.checked = n > 0 && n === filtrados.length;
   todos.indeterminate = n > 0 && n < filtrados.length;
   todos.addEventListener("change", () => {
     for (const d of filtrados) todos.checked ? marcados.add(d.id) : marcados.delete(d.id);
     mostrarDocentes();
   });
-  $("selecao-status").textContent = filtrados.length + " docente(s) no filtro · " + marcados.size + " selecionado(s).";
+  const ocultos = marcados.size - n;
+  $("selecao-status").textContent = fmt(filtrados.length) + " no filtro · " + fmt(n) + " selecionado(s) no filtro"
+    + (ocultos ? " · " + fmt(ocultos) + " fora do filtro, excluído(s) do lote." : ".");
+  for (const id of ["lote","associar-cidade"]) $(id).querySelector("button[type=submit]").disabled = !n;
+  for (const b of $("filtros-rapidos").querySelectorAll("[data-filtro]")) {
+    const campo = $(b.dataset.filtro);
+    b.disabled = campo.disabled;
+    b.setAttribute("aria-pressed",String(campo.value === b.dataset.valor));
+  }
   const cols = [["nome","Nome"],["classificacao_efetiva","Classificação"],["id","ID interno"],["primeiro","Primeiro registro"],["ultimo","Último registro"],
-    ["ingresso","Ingresso"],["saida","Saída"],["situacao","Situação funcional"],
+    ["ingresso","Ingresso"],["situacao","Situação funcional"],
     ["situacao_validacao","Validação"],["inconsistencias","Inconsistências"],["semestres_observados","Semestres observados"],
     ["semestres_validados","Semestres com aulas e atuação confirmada"],["semestres_confirmados","Atuação confirmada"]];
   const cabecalho = cols.map(([k,nome]) => botao(nome + (ordem === k ? (sentido === 1 ? " ↑" : " ↓") : ""), () => {
@@ -102,41 +193,23 @@ function mostrarDocentes() {
       if (check.checked) marcados.add(d.id); else marcados.delete(d.id);
       mostrarDocentes();
     });
-    let entrada = d.ingresso, saida = d.saida, nome = d.nome, situacao = d.situacao;
-    let categoria = classesDoc[d.classificacao_efetiva];
-    let acao = botao("Editar", () => {edicao=d.id;mostrarDocentes();});
-    if (edicao === d.id) {
-      const campo = (v, rotulo) => {
-        const c = no("input");
-        c.value = v ?? "";
-        c.setAttribute("aria-label",rotulo);
-        return c;
-      };
-      nome = campo(d.nome,"Nome do docente");
-      entrada = campo(d.ingresso,"Ingresso confirmado");
-      saida = campo(d.saida,"Saída confirmada");
-      situacao = campo(d.situacao,"Situação funcional");
-      categoria = no("select");
-      categoria.setAttribute("aria-label","Classificação docente");
-      categoria.append(new Option("Automática",""),...Object.entries(classesDoc).map(([k,n])=>new Option(n,k)));
-      categoria.value=d.classificacao ?? "";
-      const idSADHI = campo(d.id_sadhi,"ID SADHI confirmado");
-      const aliases = campo((d.aliases || []).join(", "),"Aliases exatos separados por vírgula");
-      const evidencia = campo(d.evidencia,"Evidência cadastral");
-      acao = no("div");
-      const obs = campo(d.observacoes, "Observações");
-      acao.append(idSADHI, aliases, evidencia, obs, botao("Prévia", () => previsualizar({
-        tipo:"edicao", ids:[d.id],
-        campos:{classificacao:categoria.value || null,nome:nome.value.trim(), ingresso:entrada.value.trim() || null,
-          saida:saida.value.trim() || null,situacao:situacao.value.trim() || null,
-          id_sadhi:idSADHI.value.trim() || null,aliases:aliases.value.split(",").map(v => v.trim()).filter(Boolean),
-          evidencia:evidencia.value.trim() || null,observacoes:obs.value.trim() || null}
-      })), botao("Cancelar edição", () => {edicao=undefined;mostrarDocentes();}));
-    }
-    return [check,nome,categoria,d.id,d.aparece[0],d.aparece.at(-1),entrada,saida,situacao,d.situacao_validacao,
-      d.inconsistencias,d.semestres_observados,d.semestres_validados,d.semestres_confirmados,acao];
+    const cidade = cidadesPorId.get(d.cidade_id);
+    const acoes = no("div");
+    acoes.className = "botoes";
+    acoes.append(botao("Editar", () => abrirCadastroManual(false,d)));
+    const avancado = no("details");
+    avancado.append(no("summary","Avançado"),botao("Consultar e editar aliases",()=>abrirAliases(d)));
+    if (d.evidencia) avancado.append(no("p","Evidência cadastral registrada"),no("p",d.evidencia));
+    acoes.append(avancado);
+    return [check,d.nome,classesDoc[d.classificacao_efetiva],d.id,d.aparece[0],d.aparece.at(-1),d.ingresso,
+      situacoesCadastrais[situacaoCadastral(d)],d.situacao_validacao,
+      d.inconsistencias,d.semestres_observados,d.semestres_validados,d.semestres_confirmados,
+      vinculosCadastrais[vinculoCadastral(d)],
+      dados.alvo ? participaCadastro(d) ? "Sim" : "Não" : null,
+      dados.alvo ? d.elegivel_alvo ? "Sim" : "Não" : null,
+      rotuloCidade(cidade),distanciaCidade(cidade),acoes];
   });
-  $("docentes").replaceChildren(tabela([todos,...cabecalho,"Editar"],linhas));
+  $("docentes").replaceChildren(tabela([todos,...cabecalho,"Vínculo com o campus","Participa do alvo","Elegível no alvo","Residência fixa","Distância (km)","Cadastro"],linhas));
 }
 const rotulosTemporais = {
   antes_ingresso:"Anterior ao ingresso", depois_saida:"Posterior à saída", validada:"Atuação validada",
@@ -719,10 +792,8 @@ function ajustarSelecao(estado, ids) {
   for (const id of estado.docentes) if (!visiveis.has(id)) estado.docentes.delete(id);
 }
 function consultarCadastro(d) {
+  $("filtros-cadastro").reset();
   $("pesquisa").value = d.nome;
-  $("situacao").value = "";
-  $("semestre").value = "";
-  $("pendencias").checked = false;
   mostrarDocentes();
   selecionar("cadastro");
 }
@@ -1133,9 +1204,8 @@ async function carregar() {
   $("alvo").disabled = !dados.opcoes_alvo.length;
   $("alvo").replaceChildren(...dados.opcoes_alvo.map(s=>new Option(s)));
   $("alvo").value = dados.alvo;
-  const semestre = $("semestre").value;
-  $("semestre").replaceChildren(new Option("Todos",""),...Object.keys(dados.controle).map(s => new Option(s)));
-  $("semestre").value = semestre;
+  mostrarResumoCadastro();
+  atualizarCadastrosPrioridade();
   mostrarDocentes();
   mostrarValidacao();
   mostrarElegibilidade();
@@ -1187,18 +1257,37 @@ function resumoLote(lote, aulas, bloqueado) {
   return secao;
 }
 async function previsualizar(pedido) {
-  if (ocupada) return;
+  if (ocupada || !dados) return;
   ocupada = true;
   $("estado").textContent = "Calculando prévia…";
   try {
-    const r = await api("/api/previa",{...pedido,alvo});
+    const r = await api("/api/previa",{...pedido,alvo:dados.alvo,revisao:dados.revisao});
     chavePrevia = r.chave;
     pedidoPrevia = pedido;
     $("conflitos").replaceChildren();
     $("transferencia-avisos").replaceChildren();
     $("confirmar-previa").hidden = false;
     $("impacto").replaceChildren(no("p",r.operacao));
-    if (r.lote_validacao) $("impacto").append(resumoLote(r.lote_validacao,r.aulas,false));
+    if (pedido.escopo_cadastro) {
+      const ids = new Set(pedido.ids);
+      const nomes = dados.docentes.filter(d=>ids.has(d.id)).map(d=>d.nome);
+      $("impacto").append(no("p",fmt(nomes.length)+" registro(s) selecionado(s) no filtro no momento da prévia."));
+      if (pedido.tipo === "lote") {
+        const escolhas = [];
+        if (Object.hasOwn(pedido.campos,"situacao")) {
+          escolhas.push("Situação funcional: "+(situacoesCadastrais[pedido.campos.situacao] || "Não informada"));
+        }
+        if (pedido.campos.classificacao) escolhas.push("Classificação: "+classesDoc[pedido.campos.classificacao]);
+        if (escolhas.length) $("impacto").append(no("p",escolhas.join(" · ")));
+        const lista = no("details");
+        const itens = no("ul");
+        itens.append(...nomes.map(nome=>no("li",nome)));
+        lista.append(no("summary","Registros incluídos na prévia"),itens);
+        $("impacto").append(lista);
+      }
+    }
+    if (r.mudancas) mostrarPreviaPrioridades(pedido,r.mudancas);
+    else if (r.lote_validacao) $("impacto").append(resumoLote(r.lote_validacao,r.aulas,false));
     else $("impacto").append(tabela(["Indicador","Impacto"],[
         ["Aulas afetadas",r.aulas],["Semestres com aulas afetadas",r.semestres.join(", ") || "Nenhum nas capturas atuais"],
         ["Atribuições validadas, antes → depois",r.validas_antes + " → " + r.validas_depois],
@@ -1209,6 +1298,12 @@ async function previsualizar(pedido) {
       const tipos = Object.fromEntries(dados.opcoes_esquema);
       $("impacto").prepend(no("p","Novo esquema: "+tipos[pedido.valor]+". A classificação anterior permanece na auditoria."));
     }
+    if (r.cidades_removidas?.length) {
+      $("impacto").append(no("p","A restauração remove as cidades abaixo e substitui suas associações."),
+        tabela(["Cidade removida","UF","Docentes associados na revisão atual"],
+          r.cidades_removidas.map(c=>[c.nome,c.uf,c.associados])));
+    }
+    if (r.residencia_cadastral) mostrarPreviaPrioridades({tipo:"residencia"},r.residencia_cadastral);
     if (r.validacao) {
       const [antes,depois] = r.validacao;
       $("impacto").append(tabela(["Validação","Antes","Depois"],
@@ -1239,7 +1334,6 @@ async function gravar(path, body) {
   $("estado").textContent = "Salvando e atualizando o histórico…";
   try {
     await api(path,body);
-    edicao = undefined;
     if (path === "/api/confirmar" && pedidoPrevia?.tipo === "novo_docente" && cadastroDestino) {
       selecionarNovoDestino = pedidoPrevia.docente.nome;
       cadastroDestino = false;
@@ -1276,7 +1370,7 @@ $("lote").addEventListener("submit", e => {
   const periodo=inicio || fim ? {inicio,fim,evidencia} : null;
   const classe=valor(f,"classificacao");
   if (classe) campos.classificacao=classe;
-  const op={tipo:"lote",ids:[...marcados],campos,periodo};
+  const op={tipo:"lote",ids:selecaoCadastro(),campos,periodo,escopo_cadastro:true};
   previsualizar(op);
 });
 $("confirmar-2023").addEventListener("click", () => {
@@ -1289,22 +1383,71 @@ $("regra").addEventListener("submit", e => {
   const campos=["nome_original","semestre_inicio","semestre_fim","turma","disciplina","docente_corrigido","justificativa","evidencia"];
   previsualizar({tipo:"regra",regra:Object.fromEntries(campos.map(k => [k,valor(e.currentTarget,k) || null]))});
 });
-function abrirCadastroManual(destino) {
+let cadastroEmEdicao, aliasesEmEdicao;
+const formDocente = $("form-novo-docente");
+const camposDocente = ["nome","id_sadhi","ingresso","situacao","observacoes"];
+
+function atualizarFormDocente() {
+  const campo = $("campo-ultimo-semestre");
+  campo.hidden = !["saiu do campus","aposentado"].includes(valor(formDocente,"situacao"));
+  formDocente.elements.saida.disabled = campo.hidden;
+  const cidade = cidadesPorId.get(valor(formDocente,"cidade_id"));
+  $("distancia-docente").textContent = cidade ? fmt(cidade.distancia_km)+" km até o campus" : "";
+}
+
+function abrirCadastroManual(destino, docente = null) {
+  if (!dados) return;
   cadastroDestino = destino;
-  $("form-novo-docente").reset();
+  cadastroEmEdicao = docente;
+  formDocente.reset();
+  const classificacao = $("classificacao-novo");
+  classificacao.hidden = !!docente || destino;
+  classificacao.open = false;
+  $("titulo-cadastro-manual").textContent = docente ? "Editar docente" : "Novo docente";
+  preencherCidades(formDocente.elements.cidade_id,[new Option("Sem cidade informada","")],docente?.cidade_id || "");
+  formDocente.elements.situacao.querySelector("[data-legado]")?.remove();
+  if (docente) {
+    for (const campo of [...camposDocente,"saida"]) formDocente.elements[campo].value = docente[campo] ?? "";
+    const situacao = formDocente.elements.situacao;
+    if (docente.situacao && ![...situacao.options].some(o=>o.value === docente.situacao)) {
+      const anterior = new Option(docente.situacao,docente.situacao);
+      anterior.dataset.legado = "";
+      situacao.append(anterior);
+    }
+    situacao.value = docente.situacao || "desconhecido";
+  }
+  atualizarFormDocente();
   $("cadastro-manual").showModal();
 }
 $("novo-docente").addEventListener("click", () => abrirCadastroManual(false));
 $("novo-destino").addEventListener("click", () => abrirCadastroManual(true));
 $("cancelar-novo-docente").addEventListener("click", () => $("cadastro-manual").close());
-$("form-novo-docente").addEventListener("submit", e => {
+formDocente.addEventListener("change",atualizarFormDocente);
+formDocente.addEventListener("submit", e => {
   e.preventDefault();
   const f=e.currentTarget;
-  const campos=["nome","id_sadhi","ingresso","saida","situacao","observacoes","evidencia"];
-  const docente=Object.fromEntries(campos.map(k => [k,valor(f,k) || null]));
-  docente.aliases=valor(f,"aliases").split(",").map(v=>v.trim()).filter(Boolean);
+  const campos=Object.fromEntries(camposDocente.map(k => [k,valor(f,k) || null]));
+  if (!f.elements.saida.disabled) campos.saida = valor(f,"saida") || null;
+  const cidade_id = valor(f,"cidade_id") || null;
   $("cadastro-manual").close();
-  previsualizar({tipo:"novo_docente",docente});
+  if (cadastroEmEdicao) {
+    previsualizar({tipo:"editar_cadastro",ids:[cadastroEmEdicao.id],campos,cidade_id});
+  } else {
+    if (valor(f,"classificacao")) campos.classificacao = valor(f,"classificacao");
+    previsualizar({tipo:"novo_docente",docente:campos,cidade_id});
+  }
+});
+function abrirAliases(docente) {
+  aliasesEmEdicao = docente.id;
+  $("nome-aliases").textContent = docente.nome;
+  $("form-aliases").elements.aliases.value = (docente.aliases || []).join("\n");
+  $("editar-aliases").showModal();
+}
+$("form-aliases").addEventListener("submit", e => {
+  e.preventDefault();
+  const aliases = [...new Set(valor(e.currentTarget,"aliases").split("\n").map(a=>a.trim()).filter(Boolean))];
+  $("editar-aliases").close();
+  previsualizar({tipo:"edicao",ids:[aliasesEmEdicao],campos:{aliases}});
 });
 function abrirTransferenciaSelecionada(linhas) {
   const origens=new Set(linhas.map(r=>r.docente_original || ""));
@@ -1350,7 +1493,17 @@ $("importar").addEventListener("submit", async e => {
 $("desfazer").addEventListener("click", () => {
   if (dados?.desfazivel && confirm("Desfazer a última operação efetiva do cadastro?")) gravar("/api/desfazer",{revisao:dados.revisao});
 });
-for (const id of ["pesquisa","situacao","semestre","pendencias"]) $(id).addEventListener("input",mostrarDocentes);
+$("filtros-cadastro").addEventListener("input",mostrarDocentes);
+$("pesquisa").addEventListener("input",mostrarDocentes);
+$("filtros-cadastro").addEventListener("submit",e=>e.preventDefault());
+$("filtros-cadastro").addEventListener("reset",()=>setTimeout(mostrarDocentes,0));
+for (const b of $("filtros-rapidos").querySelectorAll("[data-filtro]")) {
+  b.addEventListener("click",()=>{
+    const campo = $(b.dataset.filtro);
+    campo.value = campo.value === b.dataset.valor ? "" : b.dataset.valor;
+    mostrarDocentes();
+  });
+}
 $("revisar-sem-autoria").addEventListener("click",()=>abrirOcorrencias("sem_autoria"));
 $("buscar-problemas").addEventListener("input",mostrarProblemasGrade);
 $("buscar-ocorrencias").addEventListener("input",atualizarFiltrosOc);
@@ -1377,9 +1530,11 @@ $("limpar-filtros-ocorrencias").addEventListener("click",()=>{
   revisaoOc.fonte=null;
   atualizarFiltrosOc();
 });
-for (const b of $("secoes").querySelectorAll("button")) b.addEventListener("click",()=>selecionar(b.dataset.aba));
+for (const b of botoesMenu) b.addEventListener("click",()=>selecionar(b.dataset.aba));
+selecionar(aba);
 $("alvo").addEventListener("change",()=>{
   alvo=$("alvo").value;
+  marcadosPrioridade.clear();
   sessionStorage.setItem("semestre-alvo-ifrn",alvo);
   carregar().catch(e=>$("estado").textContent=e.message);
 });
@@ -1417,4 +1572,226 @@ $("form-elegibilidade").addEventListener("submit",e=>{
   previsualizar({tipo:"lote",ids,ajuste_alvo:escolha === "auto" ? null : escolha === "sim"});
 });
 $("lote").elements.classificacao.append(...Object.entries(classesDoc).map(([k,n])=>new Option(n,k)));
+let cidadesPorId = new Map(), cidadeEmEdicao, grupoEmEdicao, idsEmEdicao;
+let ordemCidades = "nome", sentidoCidades = 1;
+const marcadosPrioridade = new Set();
+const rotuloCidade = cidade => cidade ? cidade.nome + " / " + cidade.uf : null;
+const distanciaCidade = cidade => cidade?.distancia_km ?? null;
+const rotuloReducao = valor => valor === true ? "Sim" : valor === false ? "Não" : "Não informado";
+const rotuloGrupo = id => dados.grupos_rodizio[id]?.nome;
+
+function preencherCidades(campo, iniciais, atual = campo.value) {
+  const cidades = [...cidadesPorId.values()].sort((a,b)=>compararTexto(rotuloCidade(a),rotuloCidade(b)));
+  campo.replaceChildren(...iniciais,...cidades.map(c=>new Option(rotuloCidade(c),c.id)));
+  campo.value = [...campo.options].some(o=>o.value === atual) ? atual : campo.options[0].value;
+}
+
+function atualizarCadastrosPrioridade() {
+  cidadesPorId = new Map(dados.cidades.map(c=>[c.id,c]));
+  preencherCidades($("filtro-cidade"),[new Option("Todas",""),new Option("Cidade não informada","sem-cidade")]);
+  preencherCidades($("associar-cidade").elements.cidade_id,
+    [new Option("Escolha uma opção",""),new Option("Remover associação","sem-cidade")]);
+  const ids = new Set(dados.docentes.map(d=>d.id));
+  for (const id of marcados) if (!ids.has(id)) marcados.delete(id);
+  const elegiveis = new Set(dados.atributos_prioridade.map(d=>d.id));
+  for (const id of marcadosPrioridade) if (!elegiveis.has(id)) marcadosPrioridade.delete(id);
+  $("desfazer-residencia").hidden = !dados.auditoria[0]?.operacao.startsWith("Associação de cidade de residência");
+  mostrarCidades();
+  mostrarAtributos();
+  mostrarGrupos();
+}
+
+function mostrarCidades() {
+  const busca = normal($("buscar-cidade").value.trim());
+  const cidades = dados.cidades.filter(c=>normal(rotuloCidade(c)).includes(busca));
+  const valorOrdenacao = c => ordemCidades === "docentes" ? c.docentes.length : c[ordemCidades];
+  cidades.sort((a,b)=>{
+    const x = valorOrdenacao(a), y = valorOrdenacao(b);
+    return sentidoCidades * (typeof x === "number" ? x-y : compararTexto(x,y));
+  });
+  const colunas = [["nome","Cidade"],["uf","UF"],["distancia_km","Distância (km)"],["docentes","Docentes associados"]];
+  const cabecalho = colunas.map(([k,nome])=>botao(nome + (ordemCidades === k ? (sentidoCidades > 0 ? " ↑" : " ↓") : ""),()=>{
+    sentidoCidades = ordemCidades === k ? -sentidoCidades : 1;
+    ordemCidades = k;
+    mostrarCidades();
+  }));
+  cabecalho.splice(3,0,"Fonte ou método");
+  $("tabela-cidades").replaceChildren(cidades.length ? tabela([...cabecalho,"Cadastro"],cidades.map(c=>[
+    c.nome,c.uf,c.distancia_km,c.fonte,botao(fmt(c.docentes.length),()=>consultarCidade(c)),
+    botao("Editar",()=>abrirCidade(c))
+  ])) : no("p",busca ? "Nenhuma cidade corresponde à pesquisa." : "Nenhuma cidade cadastrada."));
+}
+
+function consultarCidade(cidade) {
+  $("titulo-consultar-cidade").textContent = rotuloCidade(cidade);
+  const lista = no("ul");
+  for (const d of cidade.docentes) lista.append(no("li",d.nome));
+  $("associados-cidade").replaceChildren(cidade.docentes.length ? lista : no("p","Nenhum docente associado."));
+  $("consultar-cidade").showModal();
+}
+function abrirCidade(cidade) {
+  if (!dados) return;
+  cidadeEmEdicao = cidade?.id;
+  const f = $("form-cidade");
+  f.reset();
+  f.elements.uf.replaceChildren(new Option("Selecione",""),...dados.ufs.map(uf=>new Option(uf)));
+  for (const k of ["nome","uf","distancia_km","fonte"]) f.elements[k].value = cidade?.[k] ?? "";
+  $("titulo-cidade").textContent = cidade ? "Editar cidade" : "Nova cidade";
+  $("editar-cidade").showModal();
+}
+$("nova-cidade").addEventListener("click",()=>abrirCidade());
+$("buscar-cidade").addEventListener("input",()=>{if (dados) mostrarCidades();});
+$("form-cidade").addEventListener("submit",e=>{
+  e.preventDefault();
+  const f = e.currentTarget;
+  const campos = {nome:valor(f,"nome"),uf:valor(f,"uf"),distancia_km:f.elements.distancia_km.valueAsNumber,fonte:valor(f,"fonte") || null};
+  $("editar-cidade").close();
+  previsualizar({tipo:"cidade",id:cidadeEmEdicao,campos});
+});
+$("associar-cidade").addEventListener("submit",e=>{
+  e.preventDefault();
+  const cidade = valor(e.currentTarget,"cidade_id");
+  previsualizar({tipo:"residencia",ids:selecaoCadastro(),cidade_id:cidade === "sem-cidade" ? null : cidade,escopo_cadastro:true});
+});
+$("limpar-selecao-cidade").addEventListener("click",()=>{marcados.clear();mostrarDocentes();});
+$("desfazer-residencia").addEventListener("click",()=>$("desfazer").click());
+
+function abrirGrupo(id, sugestao = "") {
+  if (!dados) return;
+  grupoEmEdicao = id;
+  $("titulo-grupo").textContent = id ? "Editar grupo de rodízio" : "Novo grupo de rodízio";
+  $("form-grupo").elements.nome.value = rotuloGrupo(id) || sugestao;
+  $("editar-grupo").showModal();
+}
+function mostrarGrupos() {
+  const grupos = Object.entries(dados.grupos_rodizio).sort((a,b)=>compararTexto(a[1].nome,b[1].nome));
+  $("grupos-rodizio").replaceChildren(grupos.length ? tabela(["Grupo","Cadastro"],grupos.map(([id,g])=>[
+    g.nome,botao("Editar",()=>abrirGrupo(id))
+  ])) : no("p","Nenhum grupo cadastrado."));
+  const porCidade = new Map();
+  for (const d of dados.atributos_prioridade) {
+    if (!d.cidade_id) continue;
+    if (!porCidade.has(d.cidade_id)) porCidade.set(d.cidade_id,[]);
+    porCidade.get(d.cidade_id).push(d.nome);
+  }
+  const sugestoes = [...porCidade].filter(([,nomes])=>nomes.length > 1).map(([id,nomes])=>{
+    const cidade = rotuloCidade(cidadesPorId.get(id));
+    return [cidade,nomes.join(", "),botao("Usar sugestão",()=>abrirGrupo(undefined,cidade))];
+  });
+  $("sugestoes-rodizio").replaceChildren(...(sugestoes.length ? [tabela(["Cidade sugerida","Docentes elegíveis","Grupo"],sugestoes)] : []));
+}
+$("novo-grupo").addEventListener("click",()=>abrirGrupo());
+$("form-grupo").addEventListener("submit",e=>{
+  e.preventDefault();
+  $("editar-grupo").close();
+  previsualizar({tipo:"grupo_rodizio",id:grupoEmEdicao,campos:{nome:valor(e.currentTarget,"nome")}});
+});
+
+function mostrarAtributos() {
+  const registros = dados.atributos_prioridade;
+  const pendentes = $("somente-atributos-pendentes");
+  const contagens = [
+    ["Docentes participantes elegíveis",registros.length],
+    ["Com cidade informada",registros.filter(r=>r.cidade_id).length],
+    ["Com distância disponível",registros.filter(r=>r.distancia_km != null).length],
+    ["Com situação de redução informada",registros.filter(r=>r.atributos.reducao != null).length],
+    ["Com histórico apurável",registros.filter(r=>r.apurados > 0).length],
+    ["Com atributos pendentes",botao(fmt(registros.filter(r=>r.pendencias.length).length),()=>{
+      pendentes.checked = true;
+      $("buscar-atributos").value = "";
+      mostrarAtributos();
+      $("titulo-atributos").focus();
+    })]
+  ];
+  $("preenchimento-prioridades").replaceChildren(tabela(contagens.map(([nome])=>nome),[contagens.map(([,n])=>n)]));
+  const busca = normal($("buscar-atributos").value.trim());
+  const filtrados = registros.filter(r=>normal(r.nome).includes(busca) && (!pendentes.checked || r.pendencias.length));
+  const totalMarcados = filtrados.filter(r=>marcadosPrioridade.has(r.id)).length;
+  const todos = no("input");
+  todos.type = "checkbox";
+  todos.setAttribute("aria-label","Selecionar todos os docentes filtrados");
+  todos.checked = totalMarcados > 0 && totalMarcados === filtrados.length;
+  todos.indeterminate = totalMarcados > 0 && totalMarcados < filtrados.length;
+  todos.addEventListener("change",()=>{
+    for (const r of filtrados) todos.checked ? marcadosPrioridade.add(r.id) : marcadosPrioridade.delete(r.id);
+    mostrarAtributos();
+  });
+  $("selecao-atributos").textContent = filtrados.length+" no filtro · "+marcadosPrioridade.size+" selecionado(s).";
+  $("editar-atributos-lote").disabled = !marcadosPrioridade.size;
+  const esquemas = Object.fromEntries(dados.opcoes_esquema);
+  const colunas = [todos,"Docente","Residência fixa","Distância (km)","Redução de CH","Horas de redução","Grupo de rodízio",
+    "CH a escalonar (h/a)","Semestres com aulas","Semestres apurados","CH crítica acumulada","CH total apurada","CH crítica (%)",
+    "Média crítica por semestre apurado","Cobertura por semestre (%)","Cobertura por CH (%)","Último esquema semanal conhecido","Pendências"];
+  const linhas = filtrados.map(r=>{
+    const check = selecaoCheck("Selecionar "+r.nome,marcadosPrioridade.has(r.id),marcado=>{
+      if (marcado) marcadosPrioridade.add(r.id); else marcadosPrioridade.delete(r.id);
+      mostrarAtributos();
+    });
+    const acoes = no("div");
+    acoes.append(no("div",r.nome),botao("Editar",()=>abrirAtributos([r.id],r)));
+    const cidade = cidadesPorId.get(r.cidade_id);
+    const residencia = cidade ? rotuloCidade(cidade) : botao("Associar cidade",()=>{
+      const d = dados.docentes.find(d=>d.id === r.id);
+      abrirCadastroManual(false,d);
+    });
+    const esquema = r.ultimo_esquema;
+    return [check,acoes,residencia,r.distancia_km,rotuloReducao(r.atributos.reducao),r.atributos.horas_reducao,
+      rotuloGrupo(r.atributos.grupo_id),r.carga_alvo,r.com_aulas,r.apurados,r.criticos_total,r.ch_apurada,
+      r.pct_carga_em_criticos,r.media_criticos,r.cobertura_semestres_pct,r.cobertura_carga_pct,
+      esquema ? esquemas[esquema.esquema]+" ("+esquema.semestre+")" : null,r.pendencias.join(", ") || null];
+  });
+  $("tabela-atributos").replaceChildren(linhas.length ? tabela(colunas,linhas) : no("p","Nenhum docente elegível corresponde aos filtros."));
+}
+
+function abrirAtributos(ids, registro) {
+  idsEmEdicao = ids;
+  const f = $("form-atributos");
+  f.reset();
+  $("escopo-atributos").textContent = dados.alvo+" · "+(registro?.nome || ids.length+" docente(s)");
+  f.elements.grupo_id.replaceChildren(new Option("Preservar",""),new Option("Sem grupo","sem-grupo"),
+    ...Object.entries(dados.grupos_rodizio).map(([id,g])=>new Option(g.nome,id)));
+  if (registro) {
+    const a = registro.atributos;
+    f.elements.reducao.value = a.reducao === true ? "sim" : a.reducao === false ? "nao" : "desconhecida";
+    f.elements.horas_reducao.value = a.horas_reducao ?? "";
+    f.elements.grupo_id.value = a.grupo_id || "sem-grupo";
+  }
+  $("editar-atributos").showModal();
+}
+$("editar-atributos-lote").addEventListener("click",()=>abrirAtributos([...marcadosPrioridade]));
+$("form-atributos").elements.horas_reducao.addEventListener("input",()=>{
+  $("form-atributos").elements.usar_horas.checked = true;
+});
+$("form-atributos").addEventListener("submit",e=>{
+  e.preventDefault();
+  const f = e.currentTarget;
+  const reducao = valor(f,"reducao"), grupo = valor(f,"grupo_id");
+  const campos = {};
+  if (reducao) campos.reducao = reducao === "desconhecida" ? null : reducao === "sim";
+  if (f.elements.usar_horas.checked) campos.horas_reducao = valor(f,"horas_reducao") ? f.elements.horas_reducao.valueAsNumber : null;
+  if (grupo) campos.grupo_id = grupo === "sem-grupo" ? null : grupo;
+  $("editar-atributos").close();
+  previsualizar({tipo:"atributos_prioridade",ids:idsEmEdicao,campos});
+});
+for (const id of ["buscar-atributos","somente-atributos-pendentes"]) {
+  $(id).addEventListener("input",()=>{if (dados) mostrarAtributos();});
+}
+for (const b of document.querySelectorAll("[data-fechar]")) {
+  b.addEventListener("click",()=>$(b.dataset.fechar).close());
+}
+function mostrarPreviaPrioridades(pedido,mudancas) {
+  const rotular = registro => {
+    if (!registro) return null;
+    if (pedido.tipo === "grupo_rodizio") return registro.nome;
+    if (pedido.tipo === "atributos_prioridade") {
+      return [ "Redução: "+rotuloReducao(registro.reducao),
+        "Horas: "+fmt(registro.horas_reducao),"Grupo: "+fmt(rotuloGrupo(registro.grupo_id)) ].join(" · ");
+    }
+    return rotuloCidade(registro)+" · "+fmt(registro.distancia_km)+" km"+(registro.fonte ? " · "+registro.fonte : "");
+  };
+  $("impacto").append(tabela(["Registro","Antes","Depois"],mudancas.map(m=>[m.nome,rotular(m.antes),rotular(m.depois)])));
+  const associados = mudancas[0]?.associados;
+  if (associados?.length) $("impacto").append(no("p",associados.length+" docente(s) associado(s): "+associados.join(", ")));
+}
+
 carregar().catch(e => $("estado").textContent=e.message);

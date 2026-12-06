@@ -5,6 +5,7 @@ from pathlib import Path
 
 from avaliar_grade import percentual
 from historico_docentes import indice_semestre, limites_faixa, normalizar_dia
+from prioridades_docentes import validar_prioridades
 from validar_historico import POSICOES_CRITICAS, ROTULOS_ESQUEMAS, chave_nome
 
 PADRAO = Path("dados/cadastro_docentes.json")
@@ -74,8 +75,6 @@ def validar_cadastro(dados):
                 ):
                     raise ValueError(f"Atuação de {d['nome']} em {semestre} fora dos limites de ingresso e saída.")
         limites(d.get("ingresso"), d.get("saida"))
-        if d.get("ingresso") or d.get("saida"):
-            obrigatorio(d, "evidencia")
         aliases = d.get("aliases", [])
         if not isinstance(aliases, list) or any(not isinstance(a, str) or not a.strip() for a in aliases):
             raise ValueError("Aliases devem ser uma lista de nomes em texto.")
@@ -124,6 +123,7 @@ def validar_cadastro(dados):
             c["docente_corrigido"] is not None and c["docente_corrigido"] not in docentes
         ):
             raise ValueError("Escolha um docente cadastrado ou registre autoria desconhecida.")
+    validar_prioridades(dados)
     return dados
 
 

@@ -89,6 +89,17 @@
                     <li><code>--bloquear-nao-preferenciais</code> exclui encaixes com qualquer aula não preferencial ou sem informação.</li>
                 </ul>
             </section>
+            <section class="card" id="atributos-prioridade">
+                <h2>Atributos para a modelagem de prioridades</h2>
+                <ol>
+                    <li>Docentes com redução de carga horária.</li>
+                    <li>Maior distância entre residência fixa e campus.</li>
+                    <li>Maior carga horária de disciplinas a escalonar no semestre.</li>
+                </ol>
+                <p>A gestão local registra a cidade de residência fixa e consulta a distância de referência do município. Redução de carga, suas horas quando conhecidas e grupo de rodízio são registrados por semestre entre os docentes reais elegíveis. A situação de redução e a distância podem permanecer desconhecidas.</p>
+                <p>Compensação histórica de horários críticos, continuidade dos esquemas semanais e rodízio entre docentes em condições semelhantes são critérios complementares. A mudança de bloco de dias entre semestres deverá gerar penalidade. A ocupação crítica é medida pelas aulas em posições críticas. A imposição de horário crítico requer conhecer a preferência original do docente.</p>
+                <p>A forma de cálculo será validada antes da definição de pesos, normalização ou pontuação combinada.</p>
+            </section>
             <section class="card" id="objetivo">
                 <h2>Função objetivo implementada</h2>
                 <p>O solver minimiza a soma do seguinte termo para todos os encaixes admitidos, com <code>T</code> igual ao total de horas-aula dos blocos a alocar.</p>

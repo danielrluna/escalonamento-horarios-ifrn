@@ -24,6 +24,7 @@ from indicadores_gestao import aulas_sem_autoria, indicadores_gestao, ocorrencia
 from elegibilidade_historica import (
     ALVO_PADRAO, BANCO_OFERTAS, consultar_ids_legados, diagnosticar, ler_ofertas, preparar_catalogo, registros_genericos,
 )
+from prioridades_docentes import OPERACOES, UFS, cadastro_prioridades, previa_prioridades
 from validar_historico import ROTULOS_ESQUEMAS, ler_esquemas
 from visualizar_historico import CSS_PORTAL, dados_oficiais
 
@@ -52,10 +53,15 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
     previas = OrderedDict()
 
     @lru_cache(maxsize=2)
-    def calcular(estado_serializado, _fonte):
+    def calcular_historico(estado_serializado, _fonte):
         with closing(conectar(banco_bruto, somente_leitura=True)) as banco:
             banco.execute("BEGIN")
             return dados_oficiais(banco, periodo, ler_esquemas(esquemas), extracoes, json.loads(estado_serializado))
+
+    def calcular(estado_serializado, fonte):
+        estado = json.loads(estado_serializado)
+        historico = {campo: estado[campo] for campo in ("docentes", "correcoes")}
+        return calcular_historico(json.dumps(historico, ensure_ascii=False, sort_keys=True), fonte)
 
     def identificador_fonte():
         return tuple(arquivo_estado(p) for p in (banco_bruto, banco_ofertas, *extracoes, *((esquemas,) if esquemas else ())))
@@ -133,7 +139,8 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
             )
         except ValueError as erro:
             return jsonify(erro=str(erro)), 400
-        diagnostico = diagnosticar(pacote, docentes, alvo)
+        diagnostico = diagnosticar(pacote, docentes, alvo, incluir_linhas=True)
+        prioridades = cadastro_prioridades(json.loads(r["dados"]), docentes, diagnostico.pop("linhas_historicas"), alvo)
         with closing(abrir(gestao)) as banco:
             auditoria = [dict(x) for x in banco.execute(
                 "SELECT id, anterior, criada_em, operacao FROM revisoes ORDER BY id DESC LIMIT 50"
@@ -164,7 +171,14 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
                                          ambiguas=ambiguas),
                        validacao_historica=central_validacao(pacote, docentes), fontes_validacao=list(FONTES_VALIDACAO.items()),
                        opcoes_esquema=list(ROTULOS_ESQUEMAS.items()),
-                       **diagnostico, auditoria=auditoria)
+                       **diagnostico, **prioridades, ufs=UFS, auditoria=auditoria)
+
+    def guardar_previa(revisao, fonte, rotulo, candidato):
+        chave = secrets.token_urlsafe(20)
+        previas[chave] = (revisao["id"], fonte, rotulo, candidato)
+        while len(previas) > 24:
+            previas.popitem(last=False)
+        return chave
 
     @app.post("/api/previa")
     def previa():
@@ -175,13 +189,18 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
             antes, _, _ = calcular(r["dados"], fonte)
             try:
                 pedido = request.get_json()
+                estado_anterior = json.loads(r["dados"])
                 conflitos_anteriores = set(conflitos(antes["cadastro"]["correcoes"]))
                 docentes, _, _, _, _, alvo = contexto_alvo(antes, pedido.get("alvo"), fonte)
                 if "ajuste_alvo" in pedido:
                     if alvo is None:
                         raise ValueError("Importe disciplinas antes de revisar a elegibilidade.")
                     pedido["alvo"] = alvo
+                if pedido.get("revisao", r["id"]) != r["id"]:
+                    return jsonify(erro="O cadastro mudou. Atualize a página antes de gerar outra prévia."), 409
                 tipo = pedido["tipo"]
+                if tipo == "atributos_prioridade":
+                    pedido["alvo"] = alvo
                 lote_validacao = None
                 if tipo == "validar_periodos":
                     lote_validacao = previa_validacao(pedido, antes, docentes)
@@ -189,6 +208,12 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
                         return jsonify(erro="Revise os conflitos bloqueantes antes de confirmar.",
                                        lote_validacao=lote_validacao), 422
                 candidato, rotulo = propor(json.loads(r["dados"]), docentes, pedido, agora(), antes)
+                if tipo in OPERACOES:
+                    mudancas = previa_prioridades(estado_anterior, candidato, docentes, pedido)
+                    if not mudancas:
+                        return jsonify(erro="A operação não altera o cadastro."), 400
+                    chave = guardar_previa(r, fonte, rotulo, candidato)
+                    return jsonify(chave=chave, operacao=rotulo, mudancas=mudancas)
                 regra_nova = candidato["correcoes"][-1] if tipo in ("regra", "transferencia") else None
                 transferencia = None
                 if tipo == "transferencia":
@@ -207,6 +232,23 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
                 serializado = json.dumps(candidato, ensure_ascii=False, sort_keys=True)
                 depois, _, _ = calcular(serializado, fonte)
                 diferenca = impacto(antes, depois)
+                if tipo == "json":
+                    cidades_anteriores = estado_anterior.get("cidades", {})
+                    removidas = cidades_anteriores.keys() - candidato.get("cidades", {}).keys()
+                    associados = defaultdict(int)
+                    for identificador in estado_anterior.get("residencias", {}).values():
+                        associados[identificador] += 1
+                    diferenca["cidades_removidas"] = [
+                        dict(nome=cidades_anteriores[i]["nome"], uf=cidades_anteriores[i]["uf"],
+                             associados=associados[i]) for i in sorted(removidas)
+                    ]
+                if tipo in ("editar_cadastro", "novo_docente") and "cidade_id" in pedido:
+                    id_docente = pedido["ids"][0] if tipo == "editar_cadastro" else candidato["docentes"][-1]["id"]
+                    perfil = next(d for d in candidato["docentes"] if d["id"] == id_docente)
+                    mudancas = previa_prioridades(estado_anterior, candidato, [perfil],
+                                                  {"tipo": "residencia", "ids": [id_docente]})
+                    if mudancas:
+                        diferenca["residencia_cadastral"] = mudancas
                 novos_docentes, *_ = contexto_alvo(depois, alvo, fonte)
                 def resumo(pacote, catalogo_alvo):
                     analise = diagnosticar(pacote, catalogo_alvo, alvo)
@@ -220,12 +262,9 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
                     return jsonify(erro="A fonte mudou. Gere uma nova prévia."), 409
                 if serializado == r["dados"]:
                     return jsonify(erro="A operação não altera o cadastro."), 400
-            except (ValueError, KeyError, AttributeError, TypeError) as erro:
+            except (ValueError, KeyError, AttributeError, TypeError, OverflowError) as erro:
                 return jsonify(erro=str(erro)), 400
-            chave = secrets.token_urlsafe(20)
-            previas[chave] = (r["id"], fonte, rotulo, candidato)
-            while len(previas) > 24:
-                previas.popitem(last=False)
+            chave = guardar_previa(r, fonte, rotulo, candidato)
             return jsonify(chave=chave, operacao=rotulo, transferencia=transferencia, lote_validacao=lote_validacao, **diferenca)
 
     @app.post("/api/confirmar")
