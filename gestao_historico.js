@@ -63,6 +63,7 @@ for (const grupo of categoriasMenu) {
 }
 
 function selecionar(secao, forcar = false) {
+  if (secao === "importacoes" && document.body.dataset.importacoes === "nao") return;
   aba = secao;
   const historico = ["turma","docente"].includes(aba);
   for (const pagina of $("conteudo-gestao").querySelectorAll(":scope > section")) {
@@ -1116,7 +1117,7 @@ function mostrarPainel() {
     ["Inconsistências","inconsistencias"]
   ].map(([nome,secao])=>botao(nome,abrir(secao))));
   const base = grupoIndicadores("Acervo",[
-    ["Semestres importados",importados.length,null,abrir("importacoes")],
+    ["Semestres importados",importados.length,null,document.body.dataset.importacoes === "sim" ? abrir("importacoes") : null],
     ["Período disponível",importados.length ? importados[0][0]+" a "+importados.at(-1)[0] : "Sem importações"],
     ["Grades de turmas armazenadas",soma("capturadas"),fmt(soma("grades_validadas"))+" com carga alocada conferida.",abrir("turma")],
     ["Aulas preservadas",soma("aulas_validadas"),"Posições de aula preservadas nas grades por turma.",abrir("turma")],

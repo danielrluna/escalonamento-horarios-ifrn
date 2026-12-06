@@ -1,0 +1,13 @@
+{
+  "ambiente": "local",
+  "instancia": "operador-local",
+  "autenticar": false,
+  "banco_historico": "bancos/historico_docentes.sqlite",
+  "banco_gestao": "bancos/gestao_historico.sqlite",
+  "banco_ofertas": "bancos/capturas_sadhi.sqlite",
+  "backups": "backups",
+  "controle": "controle",
+  "exportar_snapshots": true,
+  "exportar_cadastros": true,
+  "importar_cadastros": true
+}

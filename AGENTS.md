@@ -7,3 +7,10 @@
 - Preserve a confirmação do operador antes de gravar ou substituir capturas.
 - Trate o banco de capturas como dados de origem. Ao evoluir o escalonador, preserve a rastreabilidade para a tabela e o período de origem.
 - Considere a ordem de prioridade já definida ao implementar regras de escalonamento: redução de carga horária, maior distância e maior carga horária no semestre. A mudança de bloco de dias entre semestres deve gerar penalidade. Confirme a forma de cálculo antes de definir pesos.
+
+## Separação dos ambientes
+
+- Desenvolva, use o Codex, importe o SADHI com Playwright e Chromium, modele e execute CP-SAT, algoritmos e experimentos somente no ambiente local. Mantenha comparação de algoritmos e geração de resultados experimentais locais.
+- Restrinja o PythonAnywhere à gestão, consulta, validação, correção, auditoria e exportação de bancos. Use o mesmo código em perfil WSGI autenticado, com dependências de `requirements-web.txt` instaladas por `instalar_dependencias_web.sh`.
+- Preserve a execução local independente por `python servir_historico.py`. Mantenha dados, backups e segredos de cada instância fora do checkout online e de diretórios públicos.
+- Separe atualização de código e transferência de dados. Use snapshots verificados com prévia, confirmação e recuperação. Transfira dados reais ao provedor somente após autorização do operador.

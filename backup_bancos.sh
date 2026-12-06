@@ -5,11 +5,15 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 umask 077
 
 if [[ ${1:-} == "--help" || ${1:-} == "-h" ]]; then
-    echo "Uso: bash backup_bancos.sh"
+    echo "Uso: bash backup_bancos.sh [--snapshot [--config ARQUIVO]]"
     exit 0
 fi
+if [[ ${1:-} == "--snapshot" ]]; then
+    shift
+    exec "${HORARIO_PYTHON_ADMIN:-.venv/bin/python}" administrar_gestao.py "$@" exportar
+fi
 if (( $# )); then
-    echo "Uso: bash backup_bancos.sh" >&2
+    echo "Uso: bash backup_bancos.sh [--snapshot [--config ARQUIVO]]" >&2
     exit 2
 fi
 if ! command -v python3 >/dev/null; then
@@ -25,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import mkdtemp, mkstemp
 from os import close
+from snapshots_gestao import copiar_sqlite
 
 BANCOS = (
     Path("capturas_sadhi.sqlite"),
@@ -39,12 +44,8 @@ def copiar_banco(origem, destino):
     close(descritor)
     temporario = Path(nome)
     try:
-        uri = origem.resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True)) as fonte, closing(sqlite3.connect(temporario)) as copia:
-            fonte.backup(copia)
-            modo = copia.execute("PRAGMA journal_mode=DELETE").fetchone()
-            if modo != ("delete",):
-                raise sqlite3.DatabaseError(f"Não foi possível finalizar a cópia em arquivo único: {modo}.")
+        copiar_sqlite(origem, temporario)
+        with closing(sqlite3.connect(temporario)) as copia:
             resultado = copia.execute("PRAGMA integrity_check").fetchall()
             if resultado != [("ok",)]:
                 raise sqlite3.DatabaseError(f"Falha na verificação de integridade: {resultado}")

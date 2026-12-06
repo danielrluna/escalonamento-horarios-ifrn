@@ -1,10 +1,13 @@
-"""Aplicação Flask local para gerir a validação histórica, sem escrever na fonte."""
+"""Aplicação Flask para gestão histórica local ou administrativa por WSGI."""
 import argparse
 import csv
 import io
 import json
+import os
 import secrets
 import sqlite3
+import tempfile
+from dataclasses import replace
 from collections import OrderedDict
 from contextlib import closing
 from functools import lru_cache
@@ -13,7 +16,12 @@ from threading import RLock
 
 from collections import defaultdict
 
-from flask import Flask, Response, abort, jsonify, request, send_file
+from flask import Flask, Response, abort, g, jsonify, request, send_file, session
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from autenticacao_gestao import configurar_autenticacao, validar_formulario
+from configuracao_gestao import Configuracao, carregar_configuracao
+from snapshots_gestao import exportar, trava_instancia, validar_caminhos
 
 from cadastro_historico import PADRAO, ler_cadastro
 from gestao_historico import (
@@ -29,7 +37,7 @@ from validar_historico import ROTULOS_ESQUEMAS, ler_esquemas
 from visualizar_historico import CSS_PORTAL, dados_oficiais
 
 RAIZ = Path(__file__).resolve().parent
-DB_GESTAO = Path("dados/gestao_historico.sqlite")
+DB_GESTAO = RAIZ / "dados/gestao_historico.sqlite"
 
 
 def arquivo_estado(caminho):
@@ -37,20 +45,61 @@ def arquivo_estado(caminho):
                  for p in (caminho, caminho.with_name(caminho.name + "-wal")))
 
 
-def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PADRAO,
-              esquemas=None, extracoes=(), banco_ofertas=BANCO_OFERTAS):
-    if any(p.resolve() == gestao.resolve() or (gestao.exists() and p.exists() and gestao.samefile(p))
-           for p in (banco_bruto, banco_ofertas)):
-        raise ValueError("Escolha um banco de gestão separado do banco bruto.")
-    with closing(conectar(banco_bruto, somente_leitura=True)):
-        pass
+def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PADRAO,
+              esquemas=None, extracoes=(), banco_ofertas=RAIZ / BANCO_OFERTAS, configuracao=None):
+    config = configuracao or replace(Configuracao(), controle=gestao.resolve().parent / ".controle-gestao")
+    config = replace(config, bancos=tuple(p.resolve() for p in (banco_bruto,gestao,banco_ofertas)))
+    banco_bruto, gestao, banco_ofertas = config.bancos
+    esquemas = esquemas.resolve() if esquemas else None
+    extracoes = tuple(p.resolve() for p in extracoes)
+    if config.online and (not config.autenticar or config.importar_cadastros or not config.host
+                          or not config.segredo or not config.senha_arquivo or esquemas or extracoes):
+        raise ValueError("Perfil online exige autenticação e fontes SQLite administrativas.")
+    validar_caminhos(config)
+    with trava_instancia(config):
+        with closing(conectar(banco_bruto, somente_leitura=True)):
+            pass
+        if config.online and not all(p.is_file() for p in config.bancos):
+            raise ValueError("Prepare os três bancos privados antes do Reload.")
+        if cadastro_inicial == PADRAO:
+            padrao = RAIZ / PADRAO
+            cadastro_inicial = padrao if padrao.exists() else None
+        inicializar(gestao, lambda: ler_cadastro(cadastro_inicial))
     periodo = janela_historica("2027.1", 8)
-    inicializar(gestao, lambda: ler_cadastro(cadastro_inicial))
     app = Flask(__name__, static_folder=None)
-    app.config.update(TRUSTED_HOSTS=["127.0.0.1", "localhost"], MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+    app.config.update(TRUSTED_HOSTS=[config.host] if config.online else ["127.0.0.1","localhost"],
+                      MAX_CONTENT_LENGTH=2 * 1024 * 1024, DEBUG=False)
+    if config.online and config.proxy_https:
+        app.wsgi_app = ProxyFix(app.wsgi_app,x_proto=1)
     token = secrets.token_urlsafe(32)
     trava = RLock()
     previas = OrderedDict()
+
+    @app.before_request
+    def verificar_transporte():
+        if config.online:
+            if not request.is_secure:
+                abort(400)
+            g.nonce_csp = secrets.token_urlsafe(18)
+        if not config.online and request.remote_addr not in ("127.0.0.1", "::1"):
+            abort(403)
+
+    csrf = configurar_autenticacao(app,config) if config.autenticar else lambda: token
+
+    @app.before_request
+    def proteger_bancos():
+        contexto = trava_instancia(config)
+        try:
+            contexto.__enter__()
+        except ValueError:
+            return jsonify(erro="Instância em manutenção. Tente novamente depois."), 503
+        g.trava_bancos = contexto
+
+    @app.teardown_request
+    def liberar_bancos(_erro):
+        contexto = g.pop("trava_bancos",None)
+        if contexto:
+            contexto.__exit__(None,None,None)
 
     @lru_cache(maxsize=2)
     def calcular_historico(estado_serializado, _fonte):
@@ -90,7 +139,7 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
             return dict(atual(banco))
 
     def exigir_token():
-        if not secrets.compare_digest(request.headers.get("X-Gestao-Local", ""), token):
+        if not secrets.compare_digest(request.headers.get("X-Gestao-Local", "").encode(), csrf().encode()):
             abort(403)
         if not request.is_json:
             abort(415)
@@ -102,12 +151,23 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
         resposta.headers["Cache-Control"] = "no-store"
         resposta.headers["X-Content-Type-Options"] = "nosniff"
         resposta.headers["X-Frame-Options"] = "SAMEORIGIN"
+        resposta.headers["Referrer-Policy"] = "no-referrer"
+        if config.online and request.is_secure:
+            resposta.headers["Strict-Transport-Security"] = "max-age=31536000"
+            resposta.headers["Content-Security-Policy"] = (
+                f"default-src 'self'; script-src 'self' 'nonce-{getattr(g, 'nonce_csp', '')}'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'"
+            )
         return resposta
 
     @app.get("/")
     def inicio():
         html = (RAIZ / "gestao_historico.html").read_text(encoding="utf-8")
-        return html.replace("__TOKEN__", token, 1)
+        return (html.replace("__TOKEN__", csrf())
+                .replace("__IMPORTACOES__", "sim" if config.importar_cadastros else "nao")
+                .replace("__EXPORTACOES__", "sim" if config.exportar_cadastros else "nao")
+                .replace("__SNAPSHOTS__", "sim" if config.exportar_snapshots else "nao")
+                .replace("__AUTENTICAR__", "sim" if config.autenticar else "nao"))
 
     @app.get("/gestao.js")
     def javascript():
@@ -122,6 +182,8 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
         r = corrente()
         pacote, _, _ = calcular(r["dados"], identificador_fonte())
         html = (RAIZ / "historico_horarios.template.html").read_text(encoding="utf-8")
+        if config.online:
+            html = html.replace("<script", f'<script nonce="{g.nonce_csp}"')
         payload = json.dumps(pacote, ensure_ascii=False).replace("<", "\\u003c")
         modo = "turma" if request.args.get("modo") == "turma" else "docente"
         return (html.replace("<body>", f'<body data-gestao="web" data-modo="{modo}">', 1)
@@ -175,7 +237,7 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
 
     def guardar_previa(revisao, fonte, rotulo, candidato):
         chave = secrets.token_urlsafe(20)
-        previas[chave] = (revisao["id"], fonte, rotulo, candidato)
+        previas[chave] = (session.get("sid") if config.autenticar else None, revisao["id"], fonte, rotulo, candidato)
         while len(previas) > 24:
             previas.popitem(last=False)
         return chave
@@ -183,12 +245,16 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
     @app.post("/api/previa")
     def previa():
         exigir_token()
+        pedido = request.get_json()
+        if not isinstance(pedido,dict):
+            return jsonify(erro="Envie uma operação JSON."), 400
+        if not config.importar_cadastros and pedido.get("tipo") in ("csv","json"):
+            return jsonify(erro="Importação disponível apenas no ambiente local."), 403
         with trava:
             r = corrente()
             fonte = identificador_fonte()
             antes, _, _ = calcular(r["dados"], fonte)
             try:
-                pedido = request.get_json()
                 estado_anterior = json.loads(r["dados"])
                 conflitos_anteriores = set(conflitos(antes["cadastro"]["correcoes"]))
                 docentes, _, _, _, _, alvo = contexto_alvo(antes, pedido.get("alvo"), fonte)
@@ -271,10 +337,13 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
     def confirmar():
         exigir_token()
         with trava, closing(abrir(gestao)) as banco, banco:
-            entrada = previas.pop(request.get_json().get("chave"), None)
-            if not entrada:
+            pedido = request.get_json()
+            chave = pedido.get("chave") if isinstance(pedido,dict) else None
+            entrada = previas.get(chave) if isinstance(chave,str) else None
+            if not entrada or (config.autenticar and entrada[0] != session.get("sid")):
                 return jsonify(erro="A prévia expirou. Gere outra antes de confirmar."), 409
-            revisao, fonte, rotulo, candidato = entrada
+            del previas[chave]
+            _, revisao, fonte, rotulo, candidato = entrada
             banco.execute("BEGIN IMMEDIATE")
             if atual(banco)["id"] != revisao or fonte != identificador_fonte():
                 return jsonify(erro="O cadastro ou a fonte mudou. Gere outra prévia."), 409
@@ -284,10 +353,13 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
     @app.post("/api/desfazer")
     def reverter():
         exigir_token()
+        pedido = request.get_json()
+        if not isinstance(pedido,dict):
+            return jsonify(erro="Envie uma operação JSON."), 400
         with trava, closing(abrir(gestao)) as banco, banco:
             banco.execute("BEGIN IMMEDIATE")
             try:
-                nova = desfazer(banco, request.get_json().get("revisao"))
+                nova = desfazer(banco, pedido.get("revisao"))
             except ValueError as erro:
                 return jsonify(erro=str(erro)), 409
         return jsonify(revisao=nova)
@@ -302,6 +374,8 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
 
     @app.get("/backup/<formato>")
     def backup(formato):
+        if not config.exportar_cadastros:
+            abort(404)
         cadastro = json.loads(corrente()["dados"])
         if formato == "json":
             corpo = json.dumps(cadastro, ensure_ascii=False, indent=2)
@@ -324,23 +398,51 @@ def criar_app(banco_bruto=BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_inicial=PA
             abort(404)
         return Response(corpo, mimetype=mime, headers={"Content-Disposition": f'attachment; filename="{nome}"'})
 
+    @app.post("/backup/snapshot")
+    def snapshot():
+        if not config.exportar_snapshots:
+            abort(404)
+        validar_formulario(csrf)
+        config.backups.mkdir(mode=0o700,parents=True,exist_ok=True)
+        arquivo = tempfile.TemporaryFile(dir=config.backups)
+        try:
+            with trava:
+                manifesto = exportar(config,arquivo)
+            tamanho = arquivo.tell()
+            arquivo.seek(0)
+            resposta = send_file(arquivo,mimetype="application/zip",as_attachment=True,
+                                download_name=f"{manifesto['id']}.horario-snapshot.zip")
+            resposta.content_length = tamanho
+            return resposta
+        except (OSError,ValueError,sqlite3.Error):
+            arquivo.close()
+            app.logger.exception("Falha ao exportar snapshot")
+            return jsonify(erro="Falha ao exportar snapshot. Consulte o log administrativo."), 503
+
     return app
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--banco", type=Path, default=BANCO_HISTORICO)
-    parser.add_argument("--gestao", type=Path, default=DB_GESTAO)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--banco", type=Path)
+    parser.add_argument("--gestao", type=Path)
     parser.add_argument("--cadastro-inicial", type=Path, default=PADRAO)
     parser.add_argument("--porta", type=int, default=8765)
     parser.add_argument("--esquemas", type=Path)
-    parser.add_argument("--banco-ofertas", type=Path, default=BANCO_OFERTAS,
+    parser.add_argument("--banco-ofertas", type=Path,
                         help="Banco das disciplinas do semestre-alvo, aberto em modo somente leitura.")
     parser.add_argument("--extracoes-turma", type=Path, nargs="+", default=())
     args = parser.parse_args()
     try:
-        app = criar_app(args.banco, args.gestao, args.cadastro_inicial, args.esquemas, args.extracoes_turma, args.banco_ofertas)
-    except (OSError, ValueError, sqlite3.Error) as erro:
+        config = carregar_configuracao(args.config)
+        if config.online:
+            raise ValueError("Inicialize o perfil online por WSGI.")
+        banco_bruto,gestao,ofertas = (a or b for a,b in zip((args.banco,args.gestao,args.banco_ofertas),config.bancos))
+        if args.gestao and not (args.config or os.environ.get("HORARIO_CONFIG")):
+            config = replace(config,controle=gestao.resolve().parent / ".controle-gestao")
+        app = criar_app(banco_bruto,gestao,args.cadastro_inicial,args.esquemas,args.extracoes_turma,ofertas,config)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as erro:
         parser.error(str(erro))
     app.run(host="127.0.0.1", port=args.porta, debug=False)
 

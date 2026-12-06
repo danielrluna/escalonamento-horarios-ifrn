@@ -1,0 +1,18 @@
+{
+  "ambiente": "online",
+  "instancia": "pythonanywhere-ficticio",
+  "host": "SEU-USUARIO.pythonanywhere.com",
+  "autenticar": true,
+  "administrador": "admin",
+  "banco_historico": "bancos/historico_docentes.sqlite",
+  "banco_gestao": "bancos/gestao_historico.sqlite",
+  "banco_ofertas": "bancos/capturas_sadhi.sqlite",
+  "backups": "backups",
+  "controle": "controle",
+  "segredo_arquivo": "segredo.txt",
+  "senha_arquivo": "senha.hash",
+  "proxy_https": false,
+  "exportar_snapshots": true,
+  "exportar_cadastros": true,
+  "importar_cadastros": false
+}

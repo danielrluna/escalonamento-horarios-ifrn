@@ -3,7 +3,6 @@ import re
 from collections import Counter
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error
 
 # Elementos HTML e papéis ARIA padronizados. Nenhuma classe do SADHI é presumida.
 DOM_COLETIVO = r"""ler => {
@@ -182,6 +181,8 @@ def diagnosticar(snapshot, blocos):
 
 
 def pode_ler(frame, dominio):
+    from playwright.sync_api import Error
+
     url = urlsplit(frame.url)
     if (url.scheme, url.netloc) != ("https", dominio):
         return False

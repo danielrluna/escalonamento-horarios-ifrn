@@ -71,14 +71,20 @@
   .validacao-matriz th,.validacao-matriz td {min-width:6rem}
   .validacao-matriz th:nth-child(2),.validacao-matriz td:nth-child(2) {min-width:12rem}
   .validacao-breve {max-width:78ch}
-  [hidden] {display:none !important}
+  [hidden], body[data-importacoes="nao"] [data-aba="importacoes"],
+  body[data-exportacoes="nao"] .exportacoes-cadastro,
+  body[data-snapshots="nao"] .exportacao-snapshot,
+  body[data-autenticar="nao"] .encerrar-sessao {display:none !important}
 </style>
 <script src="/gestao.js" defer></script>
 </head>
-<body>
+<body data-importacoes="__IMPORTACOES__" data-exportacoes="__EXPORTACOES__" data-snapshots="__SNAPSHOTS__" data-autenticar="__AUTENTICAR__">
 <header class="site-header"><div class="wrap header-inner"><span class="brand"><span class="brand-mark">IFRN</span> Histórico de Horários</span><span>Gestão local · Campus Ipanguaçu</span></div></header>
 <main class="wrap section stack">
 <h1>Gestão do histórico docente</h1>
+<form class="encerrar-sessao" method="post" action="/logout">
+<input type="hidden" name="csrf" value="__TOKEN__"><button type="submit">Sair</button>
+</form>
 <div class="layout-gestao">
 <nav class="card" id="secoes" aria-label="Seções">
 <details id="menu-dashboard" open><summary>Dashboard</summary><div>
@@ -456,10 +462,14 @@
 <button class="acao" type="submit">Prévia da importação</button>
 </form>
 <p class="muted">CSV com separador ponto e vírgula, contendo <code>id;inicio;fim;evidencia</code>. Use <code>nome</code> em lugar de <code>id</code> somente quando a correspondência for inequívoca.</p>
-<div class="botoes"><a href="/backup/json">Backup JSON</a><a href="/backup/docentes.csv">Cadastro CSV</a><a href="/backup/correcoes.csv">Correções CSV</a></div>
+<div class="botoes exportacoes-cadastro"><a href="/backup/json">Backup JSON</a><a href="/backup/docentes.csv">Cadastro CSV</a><a href="/backup/correcoes.csv">Correções CSV</a></div>
 </div>
 </section>
 <section id="auditoria-pagina" class="stack" hidden><h2>Auditoria de alterações</h2>
+<div class="botoes exportacoes-cadastro"><a href="/backup/json">Backup JSON</a><a href="/backup/docentes.csv">Cadastro CSV</a><a href="/backup/correcoes.csv">Correções CSV</a></div>
+<form class="exportacao-snapshot" method="post" action="/backup/snapshot">
+<input type="hidden" name="csrf" value="__TOKEN__"><button type="submit">Baixar snapshot dos três bancos</button>
+</form>
 <div><button id="desfazer" disabled>Desfazer última operação</button></div><div id="auditoria"></div>
 </section>
 </div>

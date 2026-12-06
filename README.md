@@ -350,7 +350,15 @@ A carga é a soma de `aulas_consecutivas`. A participação global de cada categ
 
 Turmas e ofertas são contadas dentro de cada módulo. O consolidado agrupa a satisfação pelo nome do docente, somando as aulas entre módulos antes de calcular seu índice. A média de dias com aulas considera cada par docente–módulo. Os dias indicam aulas previstas na grade semanal. Cada lacuna positiva entre blocos do mesmo docente no mesmo dia e módulo conta como uma janela, inclusive entre turnos. O tempo ocioso é a soma dessas lacunas, em minutos. Pausas internas entram no indicador de blocos com intervalo. Conflitos contam pares de blocos no mesmo módulo, dia, turno, posição e recurso. Um conflito de docente e um conflito de turma no mesmo par contam separadamente.
 
+## Hospedagem administrativa
+
+A preparação para o plano gratuito do PythonAnywhere usa WSGI autenticado, um perfil de configuração privado e dependências web separadas. O ambiente online é destinado à gestão, consulta, validação, correção, auditoria e exportação. Desenvolvimento, Codex, SADHI, Playwright, Chromium, modelagem matemática, CP-SAT, escalonamento e experimentos permanecem locais. Continue iniciando a aplicação local com `python servir_historico.py`, independentemente do servidor online.
+
+Use `bash instalar_dependencias_web.sh` para preparar um ambiente virtual web. Use `bash backup_bancos.sh --snapshot` para gerar um snapshot verificado dos três bancos locais. As restaurações são administrativas e interativas por prévia e confirmação. O procedimento completo, incluindo dados fictícios, autenticação, divergências e recuperação, está na [documentação de implantação](docs/implantacao_pythonanywhere.md).
+
 ## Roadmap
+
+- Ensaiar a implantação administrativa gratuita com dados fictícios após autorização. Conferir autenticação, quota, renovação e recuperação. Transferir bancos reais somente após aprovação e validação do ambiente online.
 
 ### Equidade Temporal e Histórico de Penalizações Docentes
 

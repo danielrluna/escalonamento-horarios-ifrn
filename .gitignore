@@ -1,5 +1,6 @@
 # Ambiente Python
 .venv/
+.venv-web/
 __pycache__/
 *.py[cod]
 
@@ -59,3 +60,12 @@ divergencias_horarios_historicos.json
 historico_horarios.html
 cadastro_docentes.json
 validacao_temporal.json
+
+# Configuração da instância e snapshots privados
+/privado/
+/.gestao-controle/
+**/.controle-gestao/
+gestao-config.json
+senha.hash
+segredo.txt
+*.horario-snapshot.zip
