@@ -11,13 +11,15 @@ import zipfile
 from contextlib import closing, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
 
-from administrar_gestao import ficticio
+from administrar_gestao import ficticio, gerenciar_usuarios
 from configuracao_gestao import Configuracao, RAIZ, carregar_configuracao
 from gestao_historico import abrir, atual, inserir
+from historico_docentes import conectar, gravar_pagina_turmas
 from servir_historico import criar_app
 from snapshots_gestao import (
     PAPEIS, base_instancia, comparar, exportar, extrair, gravar_json,
@@ -27,6 +29,17 @@ from snapshots_gestao import (
 HTTPS = "https://gestao.example.test"
 SENHA = "Senha exclusivamente ficticia 2027"
 SEGREDO = " Chave ficticia somente para teste 1234 *! "*2
+
+
+def incluir_grade_ficticia(config):
+    titulo = dict(texto="Turma Fictícia - Carga Horária da Turma no módulo: 1 h/a (1 alocadas)", linhas=1, colunas=6)
+    linhas = [
+        ("Horários", "Segunda", "Terça", "Quarta", "Quinta", "Sexta"),
+        ("07:00 - 07:45", "Docente Fictício - Disciplina Fictícia", "", "", "", ""),
+    ]
+    grade = [[titulo], *[[dict(texto=c, linhas=1, colunas=1) for c in linha] for linha in linhas]]
+    with closing(conectar(config.bancos[0])) as banco:
+        gravar_pagina_turmas(banco, "2026.2", "ORIGEM-PRIVADA", {"eventos": [{"tipo": "tabela", "dados": grade}]})
 
 
 class HospedagemTest(unittest.TestCase):
@@ -47,10 +60,10 @@ class HospedagemTest(unittest.TestCase):
     def web(self, config):
         return criar_app(*config.bancos[:2],banco_ofertas=config.bancos[2],configuracao=config).test_client()
 
-    def login(self, cliente, senha=SENHA):
+    def login(self, cliente, senha=SENHA, usuario="admin"):
         pagina = cliente.get("/login",base_url=HTTPS)
         csrf = re.search(r'name="csrf" value="([^"]+)"',pagina.text)[1]
-        return cliente.post("/login",base_url=HTTPS,data={"csrf":csrf,"usuario":"admin","senha":senha})
+        return cliente.post("/login",base_url=HTTPS,data={"csrf":csrf,"usuario":usuario,"senha":senha})
 
     def online(self):
         arquivo = self.raiz/"senha.hash"
@@ -165,6 +178,171 @@ class HospedagemTest(unittest.TestCase):
         for _ in range(5):
             self.assertEqual(self.login(self.web(config),"incorreta").status_code,401)
         self.assertEqual(self.login(self.web(config)).status_code,429)
+
+    def usuarios(self, config, acao, usuario="leitor", senha=SENHA, **opcoes):
+        with patch("getpass.getpass", return_value=senha), redirect_stdout(io.StringIO()) as saida:
+            gerenciar_usuarios(config, SimpleNamespace(acao=acao, usuario=usuario, **opcoes))
+        return saida.getvalue()
+
+    def test_migracao_e_contas_privadas(self):
+        config = self.online()
+        config.controle.mkdir(exist_ok=True)
+        arquivo = config.controle / "autenticacao.sqlite"
+        legado = config.senha_arquivo.read_text()
+        # Simula um banco e um cookie emitidos pela aplicação anterior.
+        with closing(sqlite3.connect(arquivo)) as db, db:
+            db.execute("CREATE TABLE sessoes (id TEXT PRIMARY KEY, expira INTEGER, credencial TEXT)")
+            db.execute("CREATE TABLE tentativas (instante INTEGER)")
+            db.execute("INSERT INTO sessoes VALUES ('anterior',9999999999,'credencial fictícia')")
+        cliente = self.web(config)
+        with cliente.session_transaction(base_url=HTTPS) as sessao:
+            sessao["sid"] = "anterior"
+        self.assertEqual(cliente.get("/api/estado", base_url=HTTPS).status_code, 401)
+        self.assertEqual(self.login(cliente).status_code, 303)
+        with closing(sqlite3.connect(arquivo)) as db:
+            self.assertEqual(db.execute("SELECT hash_senha FROM usuarios").fetchone()[0], legado)
+        self.usuarios(config, "criar", nome="Pessoa Leitor", perfil="visualizador")
+        self.usuarios(config, "nome", nome="Nome de Exibição")
+        with self.assertRaisesRegex(ValueError, "já existe"):
+            self.usuarios(config, "criar", nome="Duplicado", perfil="administrador")
+        with self.assertRaisesRegex(ValueError, "última conta"):
+            self.usuarios(config, "desativar", usuario="admin")
+        with self.assertRaisesRegex(ValueError, "última conta"):
+            self.usuarios(config, "perfil", usuario="admin", perfil="visualizador")
+        self.assertIn("Nome de Exibição", self.usuarios(config, "listar"))
+        self.assertNotIn(legado, self.usuarios(config, "listar"))
+        # Reinicialização usa a tabela, mesmo sem o arquivo legado.
+        config.senha_arquivo.unlink()
+        self.assertEqual(self.login(self.web(config)).status_code, 303)
+        backup = self.raiz / "usuarios.sqlite"
+        self.usuarios(config, "backup", destino=backup)
+        with closing(sqlite3.connect(backup)) as copia:
+            self.assertEqual(copia.execute("SELECT name FROM sqlite_schema WHERE type='table'").fetchall(),
+                             [("usuarios",)])
+        controle_recuperado = self.raiz / "recuperado"
+        controle_recuperado.mkdir()
+        (controle_recuperado / arquivo.name).write_bytes(backup.read_bytes())
+        recuperado = self.web(replace(config, controle=controle_recuperado))
+        self.assertEqual(self.login(recuperado, usuario="leitor").status_code, 303)
+
+    def test_visualizador_consultas_projecao_e_bloqueios(self):
+        config = self.online()
+        incluir_grade_ficticia(config)
+        with closing(abrir(config.bancos[1])) as banco, banco:
+            r = atual(banco)
+            dados = json.loads(r["dados"])
+            dados.update(
+                docentes=[dict(id="cadastro-privado", nome="Docente Fictício", classificacao="real",
+                               id_sadhi="sadhi:9000", situacao="afastado", evidencia="EVIDENCIA-PRIVADA",
+                               aliases=["ALIAS-PRIVADO"], periodos=[dict(inicio="2026.1", fim="2026.2")])],
+                cidades={"cidade": dict(nome="Cidade Fictícia", uf="RN", distancia_km=12, fonte="FONTE-PRIVADA")},
+                residencias={"cadastro-privado": "cidade"},
+                grupos_rodizio={"grupo": dict(nome="Grupo Fictício", observacoes="OBSERVACAO-PRIVADA")},
+                atributos_prioridade={"2027.1": {"cadastro-privado": dict(grupo_id="grupo", reducao=True, horas_reducao=2)}},
+            )
+            revisao = inserir(banco, r["id"], "AUDITORIA-PRIVADA", dados)
+        admin = self.web(config)
+        self.usuarios(config, "criar", nome="Leitor", perfil="visualizador")
+        cliente = admin.application.test_client()
+        self.assertEqual(self.login(cliente, usuario="leitor").status_code, 303)
+        self.assertEqual(self.login(admin).status_code, 303)
+        antes = [p.read_bytes() for p in config.bancos]
+        home = cliente.get("/", base_url=HTTPS)
+        self.assertIn('data-somente-leitura="sim"', home.text)
+        self.assertIn("Somente leitura", home.text)
+        self.assertIn('data-exportacoes="nao"', home.text)
+        self.assertNotIn("Set-Cookie", cliente.get("/favicon.ico", base_url=HTTPS).headers)
+        csrf = re.search(r'name="token-local" content="([^"]+)"', home.text)[1]
+        consulta = cliente.get("/api/estado?alvo=2027.1", base_url=HTTPS)
+        self.assertEqual(consulta.status_code, 200, consulta.text)
+        self.assertEqual(consulta.json["docentes"][0]["validacao_por_semestre"]["2026.2"]["valor"], "atuacao")
+        self.assertEqual(consulta.json["cidades"][0]["nome"], "Cidade Fictícia")
+        self.assertEqual(consulta.json["grupos_rodizio"]["grupo"], {"nome": "Grupo Fictício"})
+        self.assertEqual(consulta.json["atributos_prioridade"][0]["atributos"], {"grupo_id": "grupo"})
+        self.assertTrue({"auditoria", "funil", "problemas_grade", "regras", "desfazivel", "revisao"}.isdisjoint(consulta.json))
+        for recurso in ("/gestao.js", "/site.css"):
+            with closing(cliente.get(recurso, base_url=HTTPS)) as resposta:
+                self.assertEqual(resposta.status_code, 200)
+        for modo in ("turma", "docente"):
+            resposta = cliente.get(f"/historico?modo={modo}&revisao={revisao}", base_url=HTTPS)
+            self.assertEqual(resposta.status_code, 200)
+            visao = json.loads(re.search(r'id="dados">(.*?)</script>', resposta.text)[1])
+            self.assertTrue({"cadastro", "auditoria_temporal", "divergencias_turmas"}.isdisjoint(visao))
+            aula = visao["aulas"][0]
+            self.assertEqual(aula["docente"], "Docente Fictício")
+            self.assertEqual(aula["turmas"][0]["nome"], "Turma Fictícia")
+            self.assertTrue({"captura_id", "referencia", "origem", "id_docente"}.isdisjoint(aula))
+            self.assertIn(aula["chave_docente"], visao["evolucao"])
+            for privado in ("PRIVADA", "PRIVADO", "sadhi:9000", "cadastro-privado", "horas_reducao"):
+                self.assertNotIn(privado, consulta.text + resposta.text)
+        for rota in (f"/api/auditoria/{revisao}", "/backup/json", "/backup/docentes.csv",
+                     "/backup/correcoes.csv", "/backup/snapshot", "/diagnostico", "/api/usuarios"):
+            self.assertEqual(cliente.get(rota, base_url=HTTPS).status_code, 403, rota)
+        for rota in ("/api/previa", "/api/confirmar", "/api/desfazer", "/api/estado"):
+            self.assertEqual(cliente.post(rota, base_url=HTTPS, json={"revisao": revisao},
+                                          headers={"X-Gestao-Local": csrf, "Origin": HTTPS}).status_code, 403, rota)
+        self.assertEqual(cliente.post("/backup/snapshot", base_url=HTTPS,
+                                      data={"csrf": csrf}, headers={"Origin": HTTPS}).status_code, 403)
+        self.assertEqual([p.read_bytes() for p in config.bancos], antes)
+        self.assertEqual(admin.get(f"/api/auditoria/{revisao}", base_url=HTTPS).status_code, 200)
+        self.assertEqual(cliente.post("/logout", base_url=HTTPS, data={"csrf": csrf}).status_code, 303)
+        self.assertEqual(cliente.get("/api/estado", base_url=HTTPS).status_code, 401)
+
+    def test_revogacao_ativacao_perfil_e_limite_por_conta(self):
+        config = self.online()
+        admin = self.web(config)
+        self.usuarios(config, "criar", nome="Leitor", perfil="visualizador")
+        leitor = admin.application.test_client()
+        for _ in range(5):
+            self.assertEqual(self.login(leitor, "incorreta", "leitor").status_code, 401)
+        self.assertEqual(self.login(leitor, usuario="leitor").status_code, 429)
+        self.assertEqual(self.login(admin).status_code, 303)
+        nova_senha = "Outra senha ficticia de teste"
+        self.usuarios(config, "senha", senha=nova_senha)
+        self.assertEqual(self.login(leitor, usuario="leitor").status_code, 401)
+        self.assertEqual(self.login(leitor, nova_senha, "leitor").status_code, 303)
+        segundo = admin.application.test_client()
+        self.assertEqual(self.login(segundo, nova_senha, "leitor").status_code, 303)
+        for acao, opcoes in (("perfil", {"perfil":"administrador"}), ("revogar", {}), ("desativar", {})):
+            self.usuarios(config, acao, **opcoes)
+            for navegador in (leitor, segundo):
+                self.assertEqual(navegador.get("/api/estado", base_url=HTTPS).status_code, 401)
+                if acao != "desativar":
+                    self.assertEqual(self.login(navegador, nova_senha, "leitor").status_code, 303)
+        self.assertEqual(self.login(leitor, nova_senha, "leitor").status_code, 401)
+        self.usuarios(config, "ativar")
+        self.assertEqual(self.login(leitor, nova_senha, "leitor").status_code, 303)
+        self.assertEqual(leitor.get("/api/auditoria/1", base_url=HTTPS).status_code, 200)
+        self.usuarios(config, "perfil", perfil="visualizador")
+        self.assertEqual(leitor.get("/api/estado", base_url=HTTPS).status_code, 401)
+        self.assertEqual(self.login(leitor, nova_senha, "leitor").status_code, 303)
+        self.assertEqual(leitor.get("/api/auditoria/1", base_url=HTTPS).status_code, 403)
+        self.usuarios(config, "senha", usuario="leitor", senha=SENHA)
+        self.assertEqual(leitor.get("/api/estado", base_url=HTTPS).status_code, 401)
+        self.assertEqual(self.login(leitor, usuario="leitor").status_code, 303)
+        self.assertEqual(admin.get("/api/auditoria/1", base_url=HTTPS).status_code, 200)
+
+    def test_restauracao_docente_preserva_cadastro_e_sessoes(self):
+        config = self.online()
+        admin = self.web(config)
+        self.usuarios(config, "criar", nome="Leitor", perfil="visualizador")
+        leitor = admin.application.test_client()
+        self.assertEqual(self.login(leitor, usuario="leitor").status_code, 303)
+        arquivo, pasta, manifesto = self.snapshot(config, "docentes")
+        with zipfile.ZipFile(arquivo) as zipado:
+            self.assertNotIn("autenticacao.sqlite", zipado.namelist())
+        self.editar(config, "Mudança fictícia posterior")
+        auth = config.controle / "autenticacao.sqlite"
+        antes = auth.read_bytes()
+        with trava_instancia(config, exclusiva=True):
+            decisao, destino = comparar(config, manifesto, None, recuperar_backup=True)
+            self.assertNotEqual(decisao, "conteudo-identico")
+            restaurar(config, pasta, manifesto, destino, adotar_base=False)
+        self.assertEqual(auth.read_bytes(), antes)
+        estado = leitor.get("/api/estado", base_url=HTTPS)
+        self.assertEqual(estado.status_code, 200)
+        self.assertNotIn("Mudança fictícia posterior", estado.text)
+        self.assertEqual(self.login(admin).status_code, 303)
 
     def test_perfis_wsgi_e_comando_local(self):
         config = self.online()

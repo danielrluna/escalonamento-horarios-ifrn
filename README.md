@@ -356,9 +356,14 @@ A preparação para o plano gratuito do PythonAnywhere usa WSGI autenticado, um 
 
 Use `bash instalar_dependencias_web.sh` para preparar um ambiente virtual web. Use `bash backup_bancos.sh --snapshot` para gerar um snapshot verificado dos três bancos locais. As restaurações são administrativas e interativas por prévia e confirmação. O procedimento completo, incluindo dados fictícios, autenticação, divergências e recuperação, está na [documentação de implantação](docs/implantacao_pythonanywhere.md).
 
+A gestão autenticada oferece os perfis `administrador` e `visualizador`. O visualizador consulta o dashboard, grades, cadastros, validação histórica e indicadores de prioridade em **Somente leitura**. O servidor bloqueia mudanças, auditoria detalhada, diagnóstico técnico e exportações para esse perfil. A permissão para consultar dados individuais reais depende de autorização do responsável pelo tratamento.
+
+O cadastro privado usa `controle/autenticacao.sqlite` e fica fora dos snapshots docentes. A migração aproveita o hash do administrador já cadastrado e exige um novo login. Use `python administrar_gestao.py --config ARQUIVO usuarios --help` para ver os comandos. Os exemplos para o console do PythonAnywhere e a recuperação independente de usuários estão no [guia de implantação](docs/implantacao_pythonanywhere.md#gerenciamento-de-usuários).
+
 ## Roadmap
 
-- Ensaiar a implantação administrativa gratuita com dados fictícios após autorização. Conferir autenticação, quota, renovação e recuperação. Transferir bancos reais somente após aprovação e validação do ambiente online.
+- A autenticação HTTPS administrativa foi validada no PythonAnywhere gratuito. Na próxima atualização autorizada, conferir a migração da conta existente, as permissões do visualizador e a recuperação separada do cadastro de usuários com dados fictícios.
+- Conceder acessos de visualização a dados individuais reais após autorização do responsável pelo tratamento. Revisar periodicamente as contas ativas, a quota, a renovação e a recuperação da instância.
 
 ### Equidade Temporal e Histórico de Penalizações Docentes
 
@@ -374,4 +379,4 @@ Use `bash instalar_dependencias_web.sh` para preparar um ambiente virtual web. U
 
 Use esta pasta como raiz do projeto. O arquivo AGENTS.md orienta o trabalho do agente. O código pode ser editado no ambiente de desenvolvimento e executado na VM com acesso ao SADHI.
 
-Execute os testes dos esquemas semanais com `.venv/bin/python -m unittest discover -s tests`. Use dados sintéticos no desenvolvimento. Com capturas existentes, a normalização e o escalonamento podem ser executados sem repetir a coleta.
+Execute a suíte automatizada, incluindo as regressões de autenticação HTTPS, com `.venv/bin/python -m unittest discover -s tests`. Use dados sintéticos no desenvolvimento. Com capturas existentes, a normalização e o escalonamento podem ser executados sem repetir a coleta.

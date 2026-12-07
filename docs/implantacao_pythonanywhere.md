@@ -42,7 +42,7 @@ O instalador usa `requirements-web.txt` e instala Flask e suas dependências tra
 
 ## Autenticação e WSGI com dados fictícios
 
-Defina a senha por entrada oculta. O comando gera um hash scrypt com sal e grava somente o hash no diretório privado. Use uma senha exclusiva de pelo menos 16 caracteres.
+Em uma instalação nova, defina a senha inicial por entrada oculta. O comando grava um hash scrypt com sal no diretório privado. Use uma senha exclusiva de 16 a 256 caracteres. Para uma instalação existente, preserve o hash e passe à migração descrita na seção de gerenciamento de usuários.
 
 ```bash
 "$HOME/.venv-horario-web/bin/python" administrar_gestao.py --config "$HOME/horario-ficticio/gestao-config.json" senha
@@ -66,9 +66,66 @@ Ative **Force HTTPS**, faça **Reload** e abra a URL HTTPS. O aplicativo exige H
 
 Teste login, logout, dashboard, histórico, cadastros, validação, auditoria e download com dados fictícios. O perfil online bloqueia no servidor a importação de períodos CSV e a restauração de cadastro JSON pelo navegador. As exportações continuam disponíveis em **Diagnóstico → Auditoria** quando habilitadas. Não há endpoints de captura, scripts, experimentos ou execução do solver.
 
-A sessão dura 30 minutos, usa cookie Secure, HttpOnly e SameSite=Lax e é revogada no logout. Escritas e download de snapshot por POST exigem token CSRF. Cinco tentativas em cinco minutos acionam o limite global da instância. A troca de senha repete o comando `senha` e requer **Reload**. As sessões emitidas para o hash anterior deixam de funcionar. Trocar a chave secreta também invalida os cookies anteriores. Em caso de comprometimento, troque senha e chave, faça Reload e confira a auditoria e os logs do provedor.
+A sessão dura 30 minutos, usa cookie Secure, HttpOnly e SameSite=Lax e é revogada no logout. Escritas e download de snapshot por POST exigem token CSRF e validação de origem. O servidor verifica o estado e o perfil atual da conta a cada requisição. Cinco tentativas em cinco minutos acionam o limite persistente da conta. Identificadores desconhecidos ou inativos compartilham um limite separado. Tentativas contra um visualizador não consomem a cota do administrador. A conta cujo identificador for usado repetidamente ainda pode sofrer um bloqueio temporário.
+
+A troca de senha, a desativação e a alteração de perfil revogam as sessões da conta sem exigir **Reload**. A troca da chave secreta invalida todos os cookies e exige **Reload**. Em caso de comprometimento, revogue as sessões afetadas e troque as credenciais comprometidas.
 
 Para diagnosticar um erro de autenticação, consulte o log de erros da aplicação no painel **Web**. Os eventos `gestao_recusa` informam apenas o motivo e o endpoint. `sessao_ausente` indica que o POST de login chegou sem a sessão do formulário, ou que uma rota privada foi chamada sem sessão autenticada. `sessao_invalida` indica uma sessão revogada ou expirada ainda identificável. `csrf_invalido` indica que o token recebido diverge do esperado. `origem_invalida` indica que a origem enviada não corresponde à origem pública da aplicação. A política `same-origin` mantém o formulário do mesmo site funcional e suprime a referência para sites externos. Um cabeçalho `Origin: null` continua sendo recusado.
+
+## Gerenciamento de usuários
+
+Execute na aba **Consoles → Bash**, no checkout da aplicação. Ajuste os caminhos do ambiente virtual e da configuração privada conforme a instalação.
+
+```bash
+cd "$HOME/horario-app"
+gestao() {
+  "$HOME/.venv-horario-web/bin/python" administrar_gestao.py --config "$HOME/horario-privado/gestao-config.json" "$@"
+}
+gestao usuarios listar
+gestao usuarios criar revisora --nome "Pessoa Revisora" --perfil visualizador
+gestao usuarios nome revisora "Nome de Exibição"
+gestao usuarios senha revisora
+gestao usuarios desativar revisora
+gestao usuarios ativar revisora
+gestao usuarios revogar revisora
+# Quando houver autorização para conceder privilégios administrativos
+gestao usuarios perfil revisora administrador
+gestao usuarios perfil revisora visualizador
+```
+
+`criar` e `senha` pedem a senha pelo terminal com entrada oculta. O identificador é único e diferencia maiúsculas de minúsculas. `listar` mostra identificadores, nomes de exibição, perfis e estado ativo. Para desativar ou rebaixar a última conta administrativa ativa, crie ou promova outra conta, ative-a e confirme o login administrativo antes de alterar a anterior. Para recuperar o acesso quando a senha da última conta foi esquecida, use `gestao usuarios senha IDENTIFICADOR` no console privado.
+
+### Migração da conta existente
+
+1. Desative temporariamente o app no painel **Web** e encerre outros processos que acessem a autenticação. Faça uma cópia privada pré-migração de `controle/autenticacao.sqlite`, se existir, e do arquivo configurado em `senha_arquivo`. Preserve a restauração compatível com a versão anterior enquanto houver necessidade de rollback.
+2. Após a atualização autorizada do código, execute `gestao usuarios listar`. A migração usa o identificador configurado em `administrador` e importa o hash do arquivo `senha_arquivo` para a tabela privada. Repetir o comando preserva usuários e senhas já migrados.
+3. Faça **Reload** e entre com as credenciais administrativas existentes. A migração encerra sessões do esquema anterior. A partir daí, `usuarios senha` atualiza a credencial ativa no SQLite. Mantenha o caminho `senha_arquivo` na configuração para compatibilidade com a instalação inicial e guarde a cópia legada em local privado enquanto precisar de rollback.
+
+### Backup e recuperação do cadastro de usuários
+
+O backup contém nomes de usuário, nomes de exibição, perfis, estado ativo e hashes de senha. Guarde-o em diretório privado com acesso restrito. Escolha um arquivo novo a cada execução e confira sua integridade.
+
+```bash
+umask 077
+mkdir -p "$HOME/horario-privado/backups-usuarios"
+copia_usuarios="$HOME/horario-privado/backups-usuarios/usuarios-$(date -u +%Y%m%dT%H%M%SZ).sqlite"
+gestao usuarios backup "$copia_usuarios"
+"$HOME/.venv-horario-web/bin/python" -c 'import sqlite3, sys; from pathlib import Path; c = sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True); assert c.execute("PRAGMA integrity_check").fetchall() == [("ok",)]' "$copia_usuarios"
+```
+
+Para recuperar, desative o app e encerre os comandos administrativos. Preserve o banco de autenticação atual e eventuais arquivos `-wal`, `-shm` e `-journal` juntos em uma pasta privada de contingência. Copie o backup verificado para `autenticacao.sqlite` no diretório configurado em `controle`, com modo 600. Execute `gestao usuarios listar` para verificar as contas e recriar as estruturas de sessão vazias. Faça **Reload** e confirme um novo login administrativo. Considere as contas e senhas do momento do backup ao revisar o acesso recuperado. Os snapshots docentes contêm apenas os três bancos do projeto e seu manifesto. Sua restauração preserva o cadastro de usuários e as sessões da instância de destino.
+
+### Dados disponíveis ao visualizador
+
+| Consulta | Informações visíveis |
+| --- | --- |
+| Dashboard | Totais por semestre, cobertura, confirmação de identidades e atuação e contagens de qualidade e correções. |
+| Histórico por turma e docente | Nomes, turmas, disciplinas, horários, cargas, situação de validação resumida, esquemas e evolução por semestre. A comparação com a grade original permanece disponível. |
+| Cadastros | Nome e classificação do docente, semestres observados, contagens de validação e participação no semestre-alvo. Cidades com UF e distância de referência sem associação residencial. Grupos com nome e integrantes por semestre-alvo. |
+| Prioridades | Carga do semestre-alvo, grupo de rodízio, esquema e indicadores de histórico, ocupação crítica e cobertura. |
+| Validação histórica | Situação resumida da identidade, confirmação de atuação por semestre, esquemas e cargas por dia. |
+
+A resposta do servidor omite observações, evidências, fontes privadas, IDs SADHI, vínculos residenciais, distância individual, redução de carga e seu motivo, situação funcional, datas de ingresso e saída, correções detalhadas, informações de conta e diagnóstico técnico. O acesso oferece dados nominais e deve ser concedido somente após autorização do responsável pelo tratamento dos dados. As funções de exportação são bloqueadas para o visualizador. Informações exibidas no navegador ainda podem ser copiadas manualmente.
 
 ## Transferência inicial dos dados reais
 
@@ -120,8 +177,8 @@ Para voltar deliberadamente a um backup da própria instância, coloque-o no dir
 3. No PythonAnywhere, atualize somente o checkout com `git pull --ff-only` na branch aprovada. Se as dependências web mudarem, rode novamente o instalador com o mesmo ambiente virtual.
 4. Faça Reload e valide o acesso privado. Bancos, backups, senhas e configuração ficam fora do checkout.
 
-Esta entrega dispensa migração SQL nos três bancos de dados. O armazenamento de autenticação é criado separadamente no diretório privado de controle. Em futura mudança de esquema, exporte e verifique um snapshot antes de atualizar, ensaie a migração localmente numa cópia e documente a forma de voltar ao código e aos dados compatíveis. A validação de esquemas bloqueia uma restauração incompatível.
+A migração multiusuário afeta somente o banco de autenticação no diretório privado de controle. Em futura mudança de esquema, exporte e verifique um snapshot antes de atualizar, ensaie a migração localmente numa cópia e documente a forma de voltar ao código e aos dados compatíveis. A validação de esquemas bloqueia uma restauração incompatível.
 
 Acompanhe a data de expiração no painel **Web** e renove a aplicação mensalmente. Faça backups manuais regulares e antes de operações administrativas importantes. O comando local `python servir_historico.py` continua usando o perfil de loopback e seus bancos próprios. O perfil local incorporado declara autenticação desabilitada e exige loopback. Um perfil local externo deve declarar `autenticar` explicitamente. A aplicação local funciona durante indisponibilidade ou expiração do servidor online.
 
-A implantação real, o proxy HTTPS do provedor, o desempenho com volume real e o tratamento dos dados institucionais devem ser validados no ensaio autorizado. A autenticação inicial é de um administrador e não oferece MFA próprio. O limite global de login pode bloquear temporariamente esse administrador sob abuso. Downloads contêm dados privados e exigem controle de acesso e retenção também após saírem do servidor.
+Valide a atualização multiusuário no plano gratuito durante a janela autorizada. A autenticação da aplicação usa senha e não oferece MFA próprio. Downloads contêm dados privados e exigem controle de acesso e retenção também após saírem do servidor.

@@ -14,3 +14,9 @@
 - Restrinja o PythonAnywhere à gestão, consulta, validação, correção, auditoria e exportação de bancos. Use o mesmo código em perfil WSGI autenticado, com dependências de `requirements-web.txt` instaladas por `instalar_dependencias_web.sh`.
 - Preserve a execução local independente por `python servir_historico.py`. Mantenha dados, backups e segredos de cada instância fora do checkout online e de diretórios públicos.
 - Separe atualização de código e transferência de dados. Use snapshots verificados com prévia, confirmação e recuperação. Transfira dados reais ao provedor somente após autorização do operador.
+
+## Acesso à gestão histórica
+
+- Aplique autorização no servidor. Permita ao visualizador somente as rotas de consulta classificadas e use projeções explícitas para limitar os dados retornados pela API e pelo histórico. Preserve os controles HTTPS, cookies, CSRF e validação de origem.
+- Administre contas pelo console. Mantenha cadastro de usuários, hashes e sessões no diretório privado de controle e faça backup do cadastro separadamente dos snapshots docentes.
+- Use bancos fictícios ou temporários em testes. Conceda acesso de visualização a dados individuais reais somente após autorização do responsável pelo tratamento.

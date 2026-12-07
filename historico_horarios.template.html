@@ -32,6 +32,7 @@ thead th {background:#e6efe8}
 fieldset {border:1px solid var(--line);margin:0;padding:.8rem;min-width:0}
 textarea {font:inherit;width:100%;min-height:4rem}
 .rotulo {display:block;color:var(--muted);font-size:.8rem}
+body[data-somente-leitura="sim"] :is(#exportar, #imprimir),
 body[data-gestao="web"] #validacao,
 body[data-gestao="web"] #acompanhamento,
 body[data-gestao="web"] .site-header,
@@ -132,6 +133,7 @@ body[data-gestao="web"][data-modo="turma"] #longitudinal {display:none !importan
 const $ = id => document.getElementById(id);
 const dados = JSON.parse($("dados").textContent);
 const oficial = dados.fonte === "oficial_por_turma";
+const somenteLeitura = document.body.dataset.somenteLeitura === "sim";
 const gestaoWeb = document.body.dataset.gestao === "web";
 const vista = () => $("versao").value === "original" && dados.original ? dados.original : dados;
 $("fonte").textContent = oficial
@@ -269,7 +271,7 @@ function grade(s, modo, chave) {
   const dias = DIAS.filter(d => slots.some(a => a.dia === d));
   secao.append(texto("p", fmt(carga) + " h/a · " + (dias.join(", ") || "Sem aulas")));
   if (turma) {
-    secao.append(texto("p", fmt(turma.nominal) + " h/a nominais · captura nº " + turma.captura_id));
+    secao.append(texto("p", fmt(turma.nominal) + " h/a nominais" + (somenteLeitura ? "" : " · captura nº " + turma.captura_id)));
     const avisos = (dados.divergencias_turmas || []).filter(d => d.semestre === s && d.turma === turma.nome);
     if (avisos.length) secao.append(texto("p", avisos.length + " divergência(s) ou pendência(s) registrada(s)."));
   }
@@ -314,7 +316,9 @@ function grafico(valor, maximo) {
 function mostrarSerie(modo, chave) {
   const alvo = $("serie");
   alvo.replaceChildren();
-  const idCadastro = modo === "docente" && chave.startsWith("cadastro:") ? chave.slice(9) : null;
+  const idCadastro = modo === "docente"
+    ? (somenteLeitura ? chave : chave.startsWith("cadastro:") ? chave.slice(9) : null)
+    : null;
   const verificado = dados.indicadores_temporais?.[idCadastro];
   if (verificado) {
     alvo.append(texto("p", verificado.semestres_historico_validado + " de " + verificado.semestres_atuacao +
@@ -541,8 +545,10 @@ $("versao").addEventListener("change", listar);
 $("busca").addEventListener("input", listar);
 $("recurso").addEventListener("change", mostrar);
 $("comparar").addEventListener("change", mostrar);
-$("exportar").addEventListener("click", exportar);
-$("imprimir").addEventListener("click", () => print());
+if (!somenteLeitura) {
+  $("exportar").addEventListener("click", exportar);
+  $("imprimir").addEventListener("click", () => print());
+}
 listar();
 </script>
 </body>

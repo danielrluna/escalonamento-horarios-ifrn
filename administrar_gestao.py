@@ -6,12 +6,14 @@ import json
 import os
 import sqlite3
 import tempfile
+import warnings
 import zipfile
 from contextlib import closing
 from pathlib import Path
 
 from werkzeug.security import generate_password_hash
 
+from autenticacao_gestao import PERFIS, abrir_autenticacao, preparar_autenticacao
 from configuracao_gestao import carregar_configuracao
 from gestao_historico import inicializar
 from historico_docentes import conectar
@@ -22,24 +24,117 @@ from snapshots_gestao import (
 
 
 def salvar_senha(config):
+    banco_auth = config.controle / "autenticacao.sqlite"
+    if banco_auth.exists():
+        with closing(sqlite3.connect(banco_auth.resolve().as_uri() + "?mode=ro", uri=True)) as banco:
+            if banco.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='usuarios'").fetchone():
+                raise ValueError("Para trocar a senha após migrar a autenticação, use usuarios senha.")
     caminho = config.senha_arquivo
     if caminho is None:
         raise ValueError("Configure autenticação e senha_arquivo.")
-    senha = getpass.getpass("Nova senha administrativa: ")
-    if not 16 <= len(senha) <= 256 or senha != getpass.getpass("Confirme a nova senha: "):
-        raise ValueError("Use de 16 a 256 caracteres e repita a senha corretamente.")
+    hash_senha = solicitar_hash()
     caminho.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=caminho.parent,delete=False) as arquivo:
         temporario = Path(arquivo.name)
         try:
-            arquivo.write((generate_password_hash(senha,method="scrypt:32768:8:1")+"\n").encode())
+            arquivo.write((hash_senha+"\n").encode())
             arquivo.flush()
             os.fsync(arquivo.fileno())
             os.replace(temporario,caminho)
             sincronizar_diretorio(caminho.parent)
         finally:
             temporario.unlink(missing_ok=True)
-    print("Hash gravado. Faça Reload para ativar a senha e revogar sessões anteriores.")
+    print("Hash inicial gravado. Inicialize a autenticação com usuarios listar ou com Reload.")
+
+
+def solicitar_hash():
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            senha = getpass.getpass("Nova senha: ")
+            if not 16 <= len(senha) <= 256 or senha != getpass.getpass("Confirme a nova senha: "):
+                raise ValueError("Use de 16 a 256 caracteres e repita a senha corretamente.")
+    except (getpass.GetPassWarning, EOFError):
+        raise ValueError("Execute em um terminal com entrada oculta disponível.") from None
+    return generate_password_hash(senha, method="scrypt:32768:8:1")
+
+
+def configurar_comandos_usuarios(parser):
+    comandos = parser.add_subparsers(dest="acao", required=True)
+    comandos.add_parser("listar")
+    comandos.add_parser("backup").add_argument("destino", type=Path)
+    for acao in ("criar", "nome", "perfil", "senha", "ativar", "desativar", "revogar"):
+        comando = comandos.add_parser(acao)
+        comando.add_argument("usuario")
+        if acao == "criar":
+            comando.add_argument("--nome", required=True)
+            comando.add_argument("--perfil", choices=PERFIS, required=True)
+        elif acao == "nome":
+            comando.add_argument("nome")
+        elif acao == "perfil":
+            comando.add_argument("perfil", choices=PERFIS)
+
+
+def backup_usuarios(banco, caminho):
+    # Publica somente um arquivo completo e preserva um backup anterior com o mesmo nome.
+    with tempfile.NamedTemporaryFile(dir=caminho.parent, prefix=".usuarios-") as temporario:
+        with closing(sqlite3.connect(temporario.name)) as copia, copia:
+            esquema = banco.execute("SELECT sql FROM sqlite_schema WHERE name='usuarios'").fetchone()[0]
+            copia.execute(esquema)
+            copia.executemany("INSERT INTO usuarios VALUES (?,?,?,?,?,?,?)", banco.execute("SELECT * FROM usuarios"))
+        os.fsync(temporario.fileno())
+        os.link(temporario.name, caminho)
+    sincronizar_diretorio(caminho.parent)
+
+
+def gerenciar_usuarios(config, args):
+    caminho = preparar_autenticacao(config)
+    acao = args.acao
+    with closing(abrir_autenticacao(caminho)) as banco, banco:
+        if acao == "listar":
+            print(json.dumps([dict(r) for r in banco.execute(
+                "SELECT usuario, nome, perfil, ativo FROM usuarios ORDER BY usuario"
+            )], ensure_ascii=False, indent=2))
+            return
+        if acao == "backup":
+            backup_usuarios(banco, args.destino)
+            print("Backup privado do cadastro gravado.")
+            return
+        usuario = args.usuario
+        nome = getattr(args, "nome", "").strip()
+        if acao in ("criar", "nome") and not 1 <= len(nome) <= 128:
+            raise ValueError("Use um nome de exibição de 1 a 128 caracteres.")
+        if acao == "criar" and (not 1 <= len(usuario) <= 128 or not usuario.isprintable()
+                                or any(c.isspace() for c in usuario)):
+            raise ValueError("Use um identificador de 1 a 128 caracteres sem espaços.")
+        hash_senha = solicitar_hash() if acao in ("criar", "senha") else None
+        banco.execute("BEGIN IMMEDIATE")
+        conta = banco.execute("SELECT * FROM usuarios WHERE usuario=?", (usuario,)).fetchone()
+        if acao == "criar":
+            if conta:
+                raise ValueError("O nome de usuário já existe.")
+            banco.execute("INSERT INTO usuarios (usuario,nome,perfil,hash_senha) VALUES (?,?,?,?)",
+                          (usuario, nome, args.perfil, hash_senha))
+        else:
+            if not conta:
+                raise ValueError("Usuário inexistente.")
+            perfil = args.perfil if acao == "perfil" else conta["perfil"]
+            ativo = {"ativar": 1, "desativar": 0}.get(acao, conta["ativo"])
+            perde_administracao = conta["ativo"] and conta["perfil"] == "administrador" and (
+                not ativo or perfil != "administrador"
+            )
+            if perde_administracao and banco.execute(
+                "SELECT COUNT(*) FROM usuarios WHERE ativo=1 AND perfil='administrador'"
+            ).fetchone()[0] == 1:
+                raise ValueError("Ative outra conta administrativa antes de alterar a última conta administrativa ativa.")
+            revogar = acao in ("senha", "revogar") or perfil != conta["perfil"] or ativo != conta["ativo"]
+            banco.execute("UPDATE usuarios SET nome=?, perfil=?, ativo=?, hash_senha=?, versao=versao+? WHERE id=?",
+                          (nome if acao == "nome" else conta["nome"], perfil, ativo,
+                           hash_senha or conta["hash_senha"], int(revogar), conta["id"]))
+            if revogar:
+                banco.execute("DELETE FROM sessoes WHERE usuario_id=?", (conta["id"],))
+                banco.execute("DELETE FROM tentativas WHERE usuario_id=?", (conta["id"],))
+    print("Operação de usuários concluída.")
 
 
 def ficticio(config):
@@ -128,12 +223,17 @@ def main():
         if comando == "restaurar":
             sub.add_argument("--base",type=Path)
             sub.add_argument("--backup-proprio",action="store_true")
+    configurar_comandos_usuarios(comandos.add_parser("usuarios"))
     excluir = comandos.add_parser("excluir-backup")
     excluir.add_argument("snapshot",type=Path)
     excluir.add_argument("--confirmar")
     args = parser.parse_args()
     try:
         config = carregar_configuracao(args.config)
+        if args.comando == "usuarios":
+            validar_caminhos(config)
+            gerenciar_usuarios(config, args)
+            return
         with trava_instancia(config,exclusiva=args.comando not in ("exportar","verificar","espaco"),
                              recuperar=args.comando == "recuperar"):
             if args.comando == "senha":

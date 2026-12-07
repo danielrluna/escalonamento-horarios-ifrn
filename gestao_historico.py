@@ -32,8 +32,9 @@ def agora():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def abrir(caminho):
-    banco = sqlite3.connect(caminho, timeout=10)
+def abrir(caminho, *, somente_leitura=False):
+    destino = caminho.resolve().as_uri() + "?mode=ro" if somente_leitura else caminho
+    banco = sqlite3.connect(destino, uri=somente_leitura, timeout=10)
     banco.row_factory = sqlite3.Row
     banco.execute("PRAGMA foreign_keys=ON")
     return banco

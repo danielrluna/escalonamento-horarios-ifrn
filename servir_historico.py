@@ -19,8 +19,9 @@ from collections import defaultdict
 from flask import Flask, Response, abort, g, jsonify, request, send_file, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from autenticacao_gestao import configurar_autenticacao, validar_csrf, validar_formulario, validar_origem
+from autenticacao_gestao import configurar_autenticacao, somente_leitura, validar_csrf, validar_formulario, validar_origem
 from configuracao_gestao import Configuracao, carregar_configuracao
+from consultas_gestao import estado_consulta, historico_consulta
 from snapshots_gestao import exportar, trava_instancia, validar_caminhos
 
 from cadastro_historico import PADRAO, ler_cadastro
@@ -135,7 +136,7 @@ def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_ini
         return docentes, candidatos, ambiguas, opcoes, alvo_ofertas, alvo
 
     def corrente():
-        with closing(abrir(gestao)) as banco:
+        with closing(abrir(gestao, somente_leitura=True)) as banco:
             return dict(atual(banco))
 
     def exigir_token():
@@ -162,9 +163,10 @@ def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_ini
     def inicio():
         html = (RAIZ / "gestao_historico.html").read_text(encoding="utf-8")
         return (html.replace("__TOKEN__", csrf())
-                .replace("__IMPORTACOES__", "sim" if config.importar_cadastros else "nao")
-                .replace("__EXPORTACOES__", "sim" if config.exportar_cadastros else "nao")
-                .replace("__SNAPSHOTS__", "sim" if config.exportar_snapshots else "nao")
+                .replace("__SOMENTE_LEITURA__", "sim" if somente_leitura() else "nao")
+                .replace("__IMPORTACOES__", "sim" if config.importar_cadastros and not somente_leitura() else "nao")
+                .replace("__EXPORTACOES__", "sim" if config.exportar_cadastros and not somente_leitura() else "nao")
+                .replace("__SNAPSHOTS__", "sim" if config.exportar_snapshots and not somente_leitura() else "nao")
                 .replace("__AUTENTICAR__", "sim" if config.autenticar else "nao"))
 
     @app.get("/gestao.js")
@@ -182,9 +184,13 @@ def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_ini
         html = (RAIZ / "historico_horarios.template.html").read_text(encoding="utf-8")
         if config.online:
             html = html.replace("<script", f'<script nonce="{g.nonce_csp}"')
+        leitura = somente_leitura()
+        if leitura:
+            pacote = historico_consulta(pacote)
         payload = json.dumps(pacote, ensure_ascii=False).replace("<", "\\u003c")
         modo = "turma" if request.args.get("modo") == "turma" else "docente"
-        return (html.replace("<body>", f'<body data-gestao="web" data-modo="{modo}">', 1)
+        perfil = "sim" if leitura else "nao"
+        return (html.replace("<body>", f'<body data-gestao="web" data-modo="{modo}" data-somente-leitura="{perfil}">', 1)
                 .replace("__CSS__", CSS_PORTAL.read_text(encoding="utf-8"), 1)
                 .replace("__DADOS__", payload, 1))
 
@@ -201,6 +207,12 @@ def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_ini
             return jsonify(erro=str(erro)), 400
         diagnostico = diagnosticar(pacote, docentes, alvo, incluir_linhas=True)
         prioridades = cadastro_prioridades(json.loads(r["dados"]), docentes, diagnostico.pop("linhas_historicas"), alvo)
+        acervo = resumo_acervo(pacote, docentes, validacao, diagnostico["qualidade"])
+        central = central_validacao(pacote, docentes)
+        if somente_leitura():
+            return jsonify(estado_consulta(pacote, docentes, central, prioridades, diagnostico, acervo,
+                                           alvo, opcoes, sum(ofertas_alvo.values())) |
+                           {"opcoes_esquema": list(ROTULOS_ESQUEMAS.items())})
         with closing(abrir(gestao)) as banco:
             auditoria = [dict(x) for x in banco.execute(
                 "SELECT id, anterior, criada_em, operacao FROM revisoes ORDER BY id DESC LIMIT 50"
@@ -211,7 +223,7 @@ def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_ini
                 escopos[a["docente"]]["turmas"].add(a["turma"])
                 if a.get("disciplina"):
                     escopos[a["docente"]]["disciplinas"].add(a["disciplina"])
-        return jsonify(acervo=resumo_acervo(pacote, docentes, validacao, diagnostico["qualidade"]),
+        return jsonify(acervo=acervo,
                        escopos_sadhi={d: {k: sorted(v) for k, v in campos.items()} for d, campos in escopos.items()},
                        revisao=r["id"], desfazivel=r["anterior"] is not None, docentes=docentes,
                        genericos_historicos=list(registros_genericos(pacote, docentes)),
@@ -229,7 +241,7 @@ def criar_app(banco_bruto=RAIZ / BANCO_HISTORICO, gestao=DB_GESTAO, cadastro_ini
                        alvo=alvo, opcoes_alvo=opcoes, correspondencias=candidatos,
                        ofertas_alvo=dict(docentes=len(ofertas_alvo), carga=sum(ofertas_alvo.values()),
                                          ambiguas=ambiguas),
-                       validacao_historica=central_validacao(pacote, docentes), fontes_validacao=list(FONTES_VALIDACAO.items()),
+                       validacao_historica=central, fontes_validacao=list(FONTES_VALIDACAO.items()),
                        opcoes_esquema=list(ROTULOS_ESQUEMAS.items()),
                        **diagnostico, **prioridades, ufs=UFS, auditoria=auditoria)
 

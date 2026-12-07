@@ -71,6 +71,8 @@
   .validacao-matriz th,.validacao-matriz td {min-width:6rem}
   .validacao-matriz th:nth-child(2),.validacao-matriz td:nth-child(2) {min-width:12rem}
   .validacao-breve {max-width:78ch}
+  body[data-somente-leitura="sim"] [data-admin],
+  body[data-somente-leitura="nao"] .indicacao-leitura,
   [hidden], body[data-importacoes="nao"] [data-aba="importacoes"],
   body[data-exportacoes="nao"] .exportacoes-cadastro,
   body[data-snapshots="nao"] .exportacao-snapshot,
@@ -78,10 +80,11 @@
 </style>
 <script src="/gestao.js" defer></script>
 </head>
-<body data-importacoes="__IMPORTACOES__" data-exportacoes="__EXPORTACOES__" data-snapshots="__SNAPSHOTS__" data-autenticar="__AUTENTICAR__">
+<body data-somente-leitura="__SOMENTE_LEITURA__" data-importacoes="__IMPORTACOES__" data-exportacoes="__EXPORTACOES__" data-snapshots="__SNAPSHOTS__" data-autenticar="__AUTENTICAR__">
 <header class="site-header"><div class="wrap header-inner"><span class="brand"><span class="brand-mark">IFRN</span> Histórico de Horários</span><span>Gestão local · Campus Ipanguaçu</span></div></header>
 <main class="wrap section stack">
 <h1>Gestão do histórico docente</h1>
+<p class="indicacao-leitura muted">Somente leitura</p>
 <form class="encerrar-sessao" method="post" action="/logout">
 <input type="hidden" name="csrf" value="__TOKEN__"><button type="submit">Sair</button>
 </form>
@@ -100,22 +103,22 @@
 <button type="button" data-aba="cidades">Cidades</button>
 <button type="button" data-aba="rodizio">Grupos de rodízio</button>
 </div></details>
-<details id="menu-validacao"><summary>Ferramentas de validação</summary><div>
+<details id="menu-validacao"><summary>Validação</summary><div>
 <button type="button" data-aba="validacao-historica">Validação histórica</button>
-<button type="button" data-aba="inconsistencias">Inconsistências</button>
-<button type="button" data-aba="importacoes">Importações</button>
+<button type="button" data-aba="inconsistencias" data-admin>Inconsistências</button>
+<button type="button" data-aba="importacoes" data-admin>Importações</button>
 </div></details>
-<details id="menu-diagnostico"><summary>Diagnóstico</summary><div>
-<button type="button" data-aba="auditoria-pagina">Auditoria</button>
-<button type="button" data-aba="diagnostico">Diagnóstico técnico</button>
+<details id="menu-diagnostico" data-admin><summary>Diagnóstico</summary><div>
+<button type="button" data-aba="auditoria-pagina" data-admin>Auditoria</button>
+<button type="button" data-aba="diagnostico" data-admin>Diagnóstico técnico</button>
 </div></details>
 </nav>
 <div class="stack" id="conteudo-gestao">
-<nav class="botoes" id="atalhos-validacao" aria-label="Ferramentas de atribuição" data-categoria-menu="menu-validacao" hidden>
-<button type="button" data-aba="inconsistencias">Inconsistências nas atribuições</button>
-<button type="button" data-aba="pendencias-autoria">Pendências de autoria</button>
-<button type="button" data-aba="regras">Regras de correção</button>
-<button type="button" data-aba="transferencias">Transferir atribuições</button>
+<nav class="botoes" id="atalhos-validacao" data-admin aria-label="Ferramentas de atribuição" data-categoria-menu="menu-validacao" hidden>
+<button type="button" data-aba="inconsistencias" data-admin>Inconsistências nas atribuições</button>
+<button type="button" data-aba="pendencias-autoria" data-admin>Pendências de autoria</button>
+<button type="button" data-aba="regras" data-admin>Regras de correção</button>
+<button type="button" data-aba="transferencias" data-admin>Transferir atribuições</button>
 </nav>
 <p id="estado" role="status"></p>
 <section id="dashboard" class="stack"><h2>Dashboard histórico</h2>
@@ -131,12 +134,12 @@
 <div class="filtros">
 <label>Pesquisar docente <input type="search" id="buscar-atributos"></label>
 <label class="check"><input type="checkbox" id="somente-atributos-pendentes"> Somente com pendências</label>
-<button type="button" id="editar-atributos-lote">Editar selecionados</button>
+<button type="button" id="editar-atributos-lote" data-admin>Editar selecionados</button>
 </div>
-<p id="selecao-atributos" aria-live="polite"></p>
+<p id="selecao-atributos" data-admin aria-live="polite"></p>
 <div id="tabela-atributos"></div>
 </section>
-<details class="card" id="revisar-elegibilidade"><summary>Revisar elegibilidade dos participantes</summary>
+<details class="card" id="revisar-elegibilidade" data-admin><summary>Revisar elegibilidade dos participantes</summary>
 <form id="form-elegibilidade" class="stack">
 <p>Os ajustes valem para o semestre-alvo selecionado.</p>
 <div id="tabela-elegibilidade"></div>
@@ -157,7 +160,7 @@
 <div id="ranking"></div></section>
 <section class="card"><h3>Situações do histórico docente</h3><div id="ranking-insuficientes"></div></section>
 </section>
-<section id="diagnostico" class="stack" hidden><h2>Diagnóstico técnico</h2>
+<section id="diagnostico" data-admin class="stack" hidden><h2>Diagnóstico técnico</h2>
 <details class="card"><summary>Métricas técnicas de qualidade e cobertura</summary><div id="metricas-tecnicas"></div></details>
 <details class="card"><summary>Exclusões por etapa</summary>
 <p id="fonte-funil"></p>
@@ -171,7 +174,7 @@
 <h2>Cadastro de cidades</h2>
 <div class="filtros">
 <label>Pesquisar cidade ou UF <input id="buscar-cidade" type="search"></label>
-<button type="button" id="nova-cidade">Nova cidade</button>
+<button type="button" id="nova-cidade" data-admin>Nova cidade</button>
 </div>
 <div id="tabela-cidades"></div>
 </section>
@@ -179,30 +182,30 @@
 <h2>Grupos de rodízio</h2>
 <div class="filtros">
 <label>Semestre-alvo <select id="alvo-rodizio"></select></label>
-<button type="button" id="novo-grupo">Novo grupo</button>
+<button type="button" id="novo-grupo" data-admin>Novo grupo</button>
 </div>
 <div id="grupos-rodizio"></div>
-<details id="sugestoes-rodizio" class="card stack" hidden>
+<details id="sugestoes-rodizio" data-admin class="card stack" hidden>
 <summary>Sugestões por cidade</summary>
 <div id="tabela-sugestoes-rodizio"></div>
 </details>
 <section class="card stack" aria-labelledby="titulo-docentes-rodizio">
 <h3 id="titulo-docentes-rodizio">Docentes e associações no semestre-alvo</h3>
 <form id="filtros-rodizio" class="filtros">
-<label>Cidade de residência <select id="rodizio-filtro-cidade"></select></label>
+<label data-admin>Cidade de residência <select id="rodizio-filtro-cidade"></select></label>
 <label>Classificação do docente <select id="rodizio-filtro-classificacao"></select></label>
-<label>Situação funcional <select id="rodizio-filtro-funcional"></select></label>
-<label>Vínculo atual com o campus <select id="rodizio-filtro-vinculo"></select></label>
+<label data-admin>Situação funcional <select id="rodizio-filtro-funcional"></select></label>
+<label data-admin>Vínculo atual com o campus <select id="rodizio-filtro-vinculo"></select></label>
 <label>Participação no semestre-alvo <select id="rodizio-filtro-participacao"></select></label>
 <label>Grupo de rodízio <select id="rodizio-filtro-grupo"></select></label>
 <button type="reset">Limpar filtros</button>
 </form>
-<div class="botoes">
+<div class="botoes" data-admin>
 <button type="button" id="gerenciar-rodizio-lote" disabled>Editar associações selecionadas</button>
 <button type="button" id="limpar-selecao-rodizio">Limpar seleção</button>
 <button type="button" id="desfazer-associacao-rodizio" hidden>Desfazer última alteração de associação</button>
 </div>
-<p class="muted">Novas associações estão disponíveis para docentes reais elegíveis no semestre-alvo.</p>
+<p class="muted" data-admin>Novas associações estão disponíveis para docentes reais elegíveis no semestre-alvo.</p>
 <div class="stack">
 <div class="filtros">
 <label>Pesquisar docente <input type="search" id="pesquisa-rodizio" form="filtros-rodizio"></label>
@@ -214,7 +217,7 @@
 </section>
 <section id="cadastro" class="stack" hidden>
 <h2>Cadastro de docentes</h2>
-<div><button id="novo-docente" type="button">+ Novo docente</button></div>
+<div><button id="novo-docente" data-admin type="button">+ Novo docente</button></div>
 <dl id="contadores-cadastro" aria-label="Resumo do cadastro"></dl>
 <form id="filtros-cadastro" class="stack">
 <div class="filtros">
@@ -222,15 +225,15 @@
 <option value="">Todos</option><option value="real">Docente real</option><option value="historico">Docente histórico</option>
 <option value="generico">Registro genérico</option><option value="provisorio">Identidade provisória</option>
 <option value="desconhecida">Autoria desconhecida</option></select></label>
-<label>Situação funcional <select id="filtro-funcional">
+<label data-admin>Situação funcional <select id="filtro-funcional">
 <option value="">Todas</option><option value="ativo">Ativo</option><option value="afastado">Afastado</option>
 <option value="saiu do campus">Saiu do campus</option><option value="aposentado">Aposentado</option>
 <option value="desconhecido">Desconhecido</option></select></label>
-<label>Vínculo atual com o campus <select id="filtro-vinculo">
+<label data-admin>Vínculo atual com o campus <select id="filtro-vinculo">
 <option value="">Todos</option><option value="vinculado">Continua vinculado ao campus</option>
 <option value="desligado">Não está mais vinculado ao campus</option><option value="desconhecido">Desconhecido</option>
 </select></label>
-<label>Cidade de residência <select id="filtro-cidade"></select></label>
+<label data-admin>Cidade de residência <select id="filtro-cidade"></select></label>
 <label><span id="rotulo-filtro-participacao">Participação no semestre-alvo</span> <select id="filtro-participacao">
 <option value="">Todos</option><option value="sim">Participantes do semestre-alvo</option>
 <option value="nao">Não participantes do semestre-alvo</option></select></label>
@@ -239,14 +242,14 @@
 </div>
 <div class="botoes" id="filtros-rapidos" role="group" aria-label="Filtros rápidos">
 <button type="button" data-filtro="filtro-classificacao" data-valor="real">Somente docentes reais</button>
-<button type="button" data-filtro="filtro-funcional" data-valor="ativo">Somente em atividade no campus</button>
+<button type="button" data-filtro="filtro-funcional" data-admin data-valor="ativo">Somente em atividade no campus</button>
 <button type="button" data-filtro="filtro-participacao" data-valor="sim">Participantes do escalonamento</button>
-<button type="button" data-filtro="filtro-cidade" data-valor="sem-cidade">Sem cidade de residência</button>
+<button type="button" data-filtro="filtro-cidade" data-admin data-valor="sem-cidade">Sem cidade de residência</button>
 <button type="button" data-filtro="filtro-classificacao" data-valor="generico">Registros genéricos</button>
 <button type="reset">Limpar todos os filtros</button>
 </div>
 </form>
-<form id="associar-cidade" class="filtros">
+<form id="associar-cidade" data-admin class="filtros">
 <label>Cidade para os docentes selecionados <select name="cidade_id" required></select></label>
 <button type="submit">Prévia da associação em lote</button>
 <button type="button" id="limpar-selecao-cidade">Limpar seleção</button>
@@ -259,7 +262,7 @@
 </div>
 <div id="docentes"></div>
 </div>
-<details class="card"><summary>Edição avançada de períodos e dados históricos em lote</summary>
+<details class="card" data-admin><summary>Edição avançada de períodos e dados históricos em lote</summary>
 <form id="lote" class="card stack">
 <h3>Alterar docentes selecionados</h3>
 <p class="muted">O lote usa os registros selecionados no filtro atual. Marque os campos que deseja alterar. Um campo marcado e vazio remove seu valor.</p>
@@ -297,26 +300,26 @@
 <label>Situação <select name="situacao"></select></label>
 <label>Participação no semestre-alvo <select name="participacao"></select></label>
 </div>
-<div class="botoes">
+<div class="botoes" data-admin>
 <button type="button" name="marcar">Selecionar todas as correspondências inequívocas filtradas</button>
 <button type="button" name="limpar">Limpar seleção</button>
 <span class="validacao-selecao" data-selecao aria-live="polite"></span>
 </div>
 <div data-tabela></div>
-<p class="muted">Confirme em lote as correspondências de nome exato e único. Para cadastros sem correspondência, confirme individualmente apenas quando houver uma fonte que identifique o docente. Para homônimos ou IDs divergentes, confira o cadastro.</p>
-<div class="filtros" data-fonte></div>
-<div class="botoes">
+<p class="muted" data-admin>Confirme em lote as correspondências de nome exato e único. Para cadastros sem correspondência, confirme individualmente apenas quando houver uma fonte que identifique o docente. Para homônimos ou IDs divergentes, confira o cadastro.</p>
+<div class="filtros" data-fonte data-admin></div>
+<div class="botoes" data-admin>
 <button class="acao" type="submit">Prévia da confirmação de identidades</button>
 <button type="button" id="revisar-sem-autoria">Ver aulas com autoria desconhecida</button>
 </div>
 </form>
 </div>
 <div id="validar-periodos" class="stack" role="tabpanel" aria-labelledby="aba-periodos" hidden>
-<p class="validacao-breve">Registre se o docente atuava no campus em cada semestre. A operação aplica uma situação aos semestres escolhidos e preserva as datas de ingresso e saída.</p>
+<p class="validacao-breve" data-admin>Registre se o docente atuava no campus em cada semestre. A operação aplica uma situação aos semestres escolhidos e preserva as datas de ingresso e saída.</p>
 <ul class="validacao-progresso" id="progresso-periodos" aria-label="Progresso dos períodos"></ul>
 </div>
 <div id="validar-esquemas" class="stack" role="tabpanel" aria-labelledby="aba-esquemas" hidden>
-<p class="validacao-breve">Consulte os esquemas por docente e semestre. A apuração usa inferências inequívocas quando identidade e atuação estão confirmadas. Use a correção individual quando a fonte indicar outro esquema.</p>
+<p class="validacao-breve">Consulte os esquemas por docente e semestre. A apuração usa inferências inequívocas quando identidade e atuação estão confirmadas.<span data-admin> Use a correção individual quando a fonte indicar outro esquema.</span></p>
 <ul class="validacao-progresso" id="progresso-esquemas" aria-label="Progresso dos esquemas"></ul>
 <form id="filtros-esquemas" class="filtros" role="search" aria-label="Filtrar esquemas semanais">
 <label>Nome do docente <input name="busca" type="search"></label>
@@ -328,26 +331,26 @@
 <p id="contagem-esquemas" aria-live="polite"></p>
 <div id="tabela-esquemas"></div>
 </div>
-<div><button type="button" id="desfazer-validacao">Desfazer última operação</button></div>
+<div><button type="button" id="desfazer-validacao" data-admin>Desfazer última operação</button></div>
 </section>
 <template id="form-validacao-template">
 <form class="stack">
 <section class="card stack">
-<h3>1. Selecionar docentes</h3>
+<h3 data-admin>1. Selecionar docentes</h3>
 <div class="filtros">
 <label>Nome do docente <input type="search" name="busca"></label>
 <label>Situação <select name="situacao"></select></label>
 <label>Participação no semestre-alvo <select name="participacao"></select></label>
 <label data-filtrar-confirmados>Semestres com atuação confirmada <select name="confirmados"></select></label>
 </div>
-<div class="botoes">
+<div class="botoes" data-admin>
 <button type="button" name="marcar">Selecionar todos os docentes filtrados</button>
 <button type="button" name="limpar">Limpar seleção de docentes</button>
 <span class="validacao-selecao" data-selecao aria-live="polite"></span>
 </div>
 <div data-tabela></div>
 </section>
-<section class="card stack">
+<section class="card stack" data-admin>
 <h3>2. Selecionar semestres</h3>
 <div class="botoes">
 <button type="button" name="janela_toda">Selecionar toda a janela histórica</button>
@@ -356,19 +359,19 @@
 <div class="validacao-janela" data-janela role="group" aria-label="Semestres da janela histórica"></div>
 <p data-resumo-janela aria-live="polite"></p>
 </section>
-<section class="card stack">
+<section class="card stack" data-admin>
 <h3 data-titulo-situacao></h3>
 <div class="filtros"><label data-rotulo-valor>Situação <select name="valor" required></select></label></div>
-<div class="filtros" data-fonte></div>
+<div class="filtros" data-fonte data-admin></div>
 </section>
-<section class="card stack">
+<section class="card stack" data-admin>
 <h3>4. Conferir e confirmar</h3>
 <p>Confira o alcance e os conflitos na prévia antes de gravar.</p>
 <div><button class="acao" type="submit">Prévia da validação</button></div>
 </section>
 </form>
 </template>
-<section id="regras" class="stack" hidden>
+<section id="regras" data-admin class="stack" hidden>
 <h2>Regras de correção histórica</h2>
 <form id="regra" class="card stack">
 <div class="filtros">
@@ -386,7 +389,7 @@
 </form>
 <div id="lista-regras"></div>
 </section>
-<section id="transferencias" class="stack" hidden>
+<section id="transferencias" data-admin class="stack" hidden>
 <h2>Transferir atribuições</h2>
 <p>As atribuições são buscadas pelo nome original do SADHI, inclusive quando a visão corrigida exibe autoria desconhecida.</p>
 <form id="transferir" class="card stack">
@@ -419,13 +422,13 @@
 <div id="transferencia-avisos" aria-live="polite"></div>
 </form>
 </section>
-<section id="pendencias-autoria" class="stack" hidden>
+<section id="pendencias-autoria" data-admin class="stack" hidden>
 <h2>Aulas com autoria pendente de confirmação</h2>
 <p>Revise as aulas da visão corrigida que ainda têm autoria sem confirmação. A identidade do docente e sua atuação em cada semestre são verificações distintas.</p>
 <p id="contagem-pendencias-autoria" aria-live="polite"></p>
 <div id="grupos-pendencias-autoria" class="stack"></div>
 </section>
-<section id="inconsistencias" class="stack" hidden>
+<section id="inconsistencias" data-admin class="stack" hidden>
 <h2>Inconsistências nas atribuições</h2>
 <div class="botoes" id="categorias-ocorrencias" aria-label="Situação da revisão">
 <button type="button" data-categoria="pendente">Pendentes</button>
@@ -453,7 +456,7 @@
 </div>
 <p id="contagem-atribuicoes" aria-live="polite"></p>
 </section>
-<section id="importacoes" class="stack" hidden>
+<section id="importacoes" data-admin class="stack" hidden>
 <h2>Acompanhamento das importações</h2><div><button id="atualizar-capturas">Atualizar capturas locais</button></div><div id="controle"></div>
 <div class="card stack"><h3>Importar períodos ou restaurar cadastro</h3>
 <form id="importar" class="filtros">
@@ -465,7 +468,7 @@
 <div class="botoes exportacoes-cadastro"><a href="/backup/json">Backup JSON</a><a href="/backup/docentes.csv">Cadastro CSV</a><a href="/backup/correcoes.csv">Correções CSV</a></div>
 </div>
 </section>
-<section id="auditoria-pagina" class="stack" hidden><h2>Auditoria de alterações</h2>
+<section id="auditoria-pagina" data-admin class="stack" hidden><h2>Auditoria de alterações</h2>
 <div class="botoes exportacoes-cadastro"><a href="/backup/json">Backup JSON</a><a href="/backup/docentes.csv">Cadastro CSV</a><a href="/backup/correcoes.csv">Correções CSV</a></div>
 <form class="exportacao-snapshot" method="post" action="/backup/snapshot">
 <input type="hidden" name="csrf" value="__TOKEN__"><button type="submit">Baixar snapshot dos três bancos</button>
@@ -475,7 +478,7 @@
 </div>
 </div>
 </main>
-<dialog id="cadastro-manual">
+<dialog data-admin id="cadastro-manual">
 <h2 id="titulo-cadastro-manual">Novo docente</h2>
 <form id="form-novo-docente" class="stack">
 <div class="filtros">
@@ -498,7 +501,7 @@
 <button class="acao" type="submit">Prévia do cadastro</button></div>
 </form>
 </dialog>
-<dialog id="editar-aliases" aria-labelledby="titulo-aliases">
+<dialog data-admin id="editar-aliases" aria-labelledby="titulo-aliases">
 <h2 id="titulo-aliases">Aliases</h2>
 <form id="form-aliases" class="stack">
 <p id="nome-aliases"></p>
@@ -506,7 +509,7 @@
 <div class="botoes"><button type="button" data-fechar="editar-aliases">Cancelar</button><button type="submit">Prévia dos aliases</button></div>
 </form>
 </dialog>
-<dialog id="editar-cidade" aria-labelledby="titulo-cidade">
+<dialog data-admin id="editar-cidade" aria-labelledby="titulo-cidade">
 <h2 id="titulo-cidade">Nova cidade</h2>
 <form id="form-cidade" class="stack">
 <label>Nome da cidade <input name="nome" required></label>
@@ -521,7 +524,7 @@
 <div id="associados-cidade"></div>
 <form method="dialog"><button>Fechar</button></form>
 </dialog>
-<dialog id="editar-grupo" aria-labelledby="titulo-grupo">
+<dialog data-admin id="editar-grupo" aria-labelledby="titulo-grupo">
 <h2 id="titulo-grupo">Novo grupo de rodízio</h2>
 <form id="form-grupo" class="stack">
 <label>Nome do grupo <input name="nome" required></label>
@@ -529,7 +532,7 @@
 <div class="botoes"><button type="button" data-fechar="editar-grupo">Cancelar</button><button type="submit">Prévia do grupo</button></div>
 </form>
 </dialog>
-<dialog id="editar-atributos" aria-labelledby="titulo-editar-atributos">
+<dialog data-admin id="editar-atributos" aria-labelledby="titulo-editar-atributos">
 <h2 id="titulo-editar-atributos">Editar atributos do semestre</h2>
 <form id="form-atributos" class="stack">
 <p id="escopo-atributos"></p>
@@ -539,7 +542,7 @@
 <div class="botoes"><button type="button" data-fechar="editar-atributos">Cancelar</button><button type="submit">Prévia dos atributos</button></div>
 </form>
 </dialog>
-<dialog id="editar-associacao-rodizio" aria-labelledby="titulo-associacao-rodizio">
+<dialog data-admin id="editar-associacao-rodizio" aria-labelledby="titulo-associacao-rodizio">
 <h2 id="titulo-associacao-rodizio">Editar associações de rodízio</h2>
 <form id="form-associacao-rodizio" class="stack">
 <p id="escopo-associacao-rodizio"></p>
@@ -547,7 +550,7 @@
 <div class="botoes"><button type="button" data-fechar="editar-associacao-rodizio">Cancelar</button><button type="submit">Prévia da associação</button></div>
 </form>
 </dialog>
-<dialog id="corrigir-esquema" aria-labelledby="titulo-corrigir-esquema">
+<dialog data-admin id="corrigir-esquema" aria-labelledby="titulo-corrigir-esquema">
 <h2 id="titulo-corrigir-esquema">Corrigir esquema semanal</h2>
 <form id="form-corrigir-esquema" class="stack">
 <p id="dados-esquema-atual"></p>
@@ -558,7 +561,7 @@
 <button type="submit" class="acao">Revisar correção individual</button></div>
 </form>
 </dialog>
-<dialog id="previa"><h2>Prévia da alteração</h2><div id="impacto"></div>
+<dialog data-admin id="previa"><h2>Prévia da alteração</h2><div id="impacto"></div>
 <form method="dialog" class="botoes"><button value="cancelar">Cancelar</button><button class="acao" id="confirmar-previa" value="confirmar">Confirmar e salvar</button></form>
 </dialog>
 </body>
