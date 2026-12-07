@@ -23,7 +23,8 @@ def estado_consulta(pacote, docentes, central, prioridades, diagnostico, acervo,
     cadastro = []
     for d in docentes:
         registro = campos(d, "id nome cadastrado classificacao_efetiva aparece situacao_validacao "
-                             "inconsistencias semestres_observados semestres_validados semestres_confirmados "
+                             "inconsistencias_pendentes inconsistencias_resolvidas "
+                             "semestres_observados semestres_validados semestres_confirmados "
                              "participa_alvo elegivel_alvo carga_alvo")
         registro["id"] = ids[d["id"]]
         registro["identidade_docente"] = campos(d["identidade_docente"], "situacao")
@@ -96,7 +97,8 @@ def historico_consulta(pacote):
         controle=controle_consulta(pacote["controle"]),
         indicadores_temporais={
             chaves["cadastro:" + i]: campos(v, "semestres_historico_validado semestres_atuacao cobertura_pct "
-                                              "atribuicoes_inconsistentes criticos_total semestres_criticos_apuraveis "
+                                              "inconsistencias_pendentes inconsistencias_resolvidas "
+                                              "criticos_total semestres_criticos_apuraveis "
                                               "media_criticos pct_carga_em_criticos")
             for i, v in pacote["indicadores_temporais"].items() if "cadastro:" + i in chaves
         },

@@ -240,11 +240,20 @@ def aplicar_cadastro(aulas, cadastro):
     return originais, corrigidas, auditoria, dict(aplicacoes)
 
 
+def ocorrencias_de_validacao(atribuicoes):
+    for r in atribuicoes:
+        original, atual = r["estado_original"], r["estado_corrigido"]
+        if original not in INVALIDAS and atual not in INVALIDAS:
+            continue
+        resolvida = original in INVALIDAS and atual == "validada" and bool(r["docente_corrigido"])
+        yield {**r, "revisao_temporal": "resolvida" if resolvida else "pendente"}
+
+
 def indicadores_cadastro(cadastro, periodos, grades, auditoria):
     saida = {}
     validadas = {(g["id_cadastro"], g["semestre"]): g for g in grades}
-    excluidas = Counter((r["id_cadastro_original"], r["semestre"])
-                       for r in auditoria if r["estado_original"] in INVALIDAS)
+    ocorrencias = Counter((r["id_cadastro_original"], r["semestre"], r["revisao_temporal"])
+                         for r in ocorrencias_de_validacao(auditoria))
     for d in cadastro["docentes"]:
         chave = d["id"]
         serie = []
@@ -256,7 +265,8 @@ def indicadores_cadastro(cadastro, periodos, grades, auditoria):
                 esquema=grade["esquema"] if grade else None, criticos=grade["criticos"] if grade else None,
                 status_esquema=grade["status_esquema"] if grade else None,
                 esquemas_candidatos=grade.get("esquemas_candidatos", []) if grade else [],
-                inconsistencias=excluidas[chave, s],
+                inconsistencias_pendentes=ocorrencias[chave, s, "pendente"],
+                inconsistencias_resolvidas=ocorrencias[chave, s, "resolvida"],
             ))
         ativos = [r for r in serie if r["atuacao"]]
         observados = [r for r in ativos if r["carga_validada"] is not None]
@@ -269,6 +279,7 @@ def indicadores_cadastro(cadastro, periodos, grades, auditoria):
             media_criticos=total / len(apurados) if apurados else None,
             pct_carga_em_criticos=percentual(total, carga_apurada) if total is not None else None,
             cobertura_pct=percentual(len(observados), len(ativos)), carga_apurada=carga_apurada,
-            atribuicoes_inconsistentes=sum(r["inconsistencias"] for r in serie),
+            inconsistencias_pendentes=sum(r["inconsistencias_pendentes"] for r in serie),
+            inconsistencias_resolvidas=sum(r["inconsistencias_resolvidas"] for r in serie),
         )
     return saida

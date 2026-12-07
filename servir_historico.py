@@ -24,12 +24,12 @@ from configuracao_gestao import Configuracao, carregar_configuracao
 from consultas_gestao import estado_consulta, historico_consulta
 from snapshots_gestao import exportar, trava_instancia, validar_caminhos
 
-from cadastro_historico import PADRAO, ler_cadastro
+from cadastro_historico import PADRAO, ler_cadastro, ocorrencias_de_validacao
 from gestao_historico import (
     FONTES_VALIDACAO, abrir, agora, atual, catalogo, central_validacao, conflitos, desfazer, impacto, inicializar, inserir, previa_transferencia, previa_validacao, propor,
 )
 from historico_docentes import BANCO_HISTORICO, conectar, janela_historica
-from indicadores_gestao import aulas_sem_autoria, indicadores_gestao, ocorrencias_de_validacao, resumo_acervo
+from indicadores_gestao import aulas_sem_autoria, indicadores_gestao, resumo_acervo
 from elegibilidade_historica import (
     ALVO_PADRAO, BANCO_OFERTAS, consultar_ids_legados, diagnosticar, ler_ofertas, preparar_catalogo, registros_genericos,
 )

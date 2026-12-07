@@ -12,7 +12,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from cadastro_historico import INVALIDAS, corresponde, limites, situacao, validar_cadastro
+from cadastro_historico import corresponde, limites, ocorrencias_de_validacao, situacao, validar_cadastro
 from prioridades_docentes import OPERACOES, alterar_prioridades, associar_cidade
 from validar_historico import BLOCOS_SEMANAIS, ROTULOS_ESQUEMAS, chave_nome, inferir_esquema
 
@@ -83,7 +83,9 @@ def catalogo(pacote):
     ocorrencias, nomes, ids = defaultdict(set), defaultdict(set), defaultdict(set)
     cargas = Counter()
     linhas = {}
-    for a in pacote["original"]["aulas"]:
+    origens = {}
+    historico_pendente = set()
+    for a, corrigida in zip(pacote["original"]["aulas"], pacote["aulas"], strict=True):
         if a["generico"] or not a["docente"]:
             continue
         nome = chave_nome(a["docente"])
@@ -94,6 +96,9 @@ def catalogo(pacote):
             marca = a.get("id_docente_original") or nome
             chave = "local-" + hashlib.sha256(marca.encode()).hexdigest()[:16]
             cadastro = {"id": chave, "nome": a["docente"], "aliases": [], "periodos": []}
+        origens[a["chave_atribuicao"]] = chave
+        if corrigida["estado_temporal"] != "validada":
+            historico_pendente.add(chave)
         ocorrencias[chave].add(a["semestre"])
         nomes[chave].add(a["docente"])
         cargas[chave] += 1
@@ -102,17 +107,20 @@ def catalogo(pacote):
         linhas.setdefault(chave, cadastro)
     for chave, cadastro in perfis.items():
         linhas[chave] = cadastro
+    revisao = Counter((origens.get(r["chave_atribuicao"]), r["revisao_temporal"])
+                      for r in ocorrencias_de_validacao(pacote["auditoria_temporal"]))
     estatistica = pacote["indicadores_temporais"]
     return [
         dict(d, cadastrado=chave in perfis, aparece=sorted(ocorrencias[chave]),
              origem_identidade=dict(nomes=sorted(nomes[chave]), ids=sorted(ids[chave]), aulas=cargas[chave]),
              semestres_observados=len(ocorrencias[chave]),
-             inconsistencias=estatistica.get(chave, {}).get("atribuicoes_inconsistentes", 0),
+             inconsistencias_pendentes=revisao[chave, "pendente"],
+             inconsistencias_resolvidas=revisao[chave, "resolvida"],
              semestres_confirmados=estatistica.get(chave, {}).get("semestres_atuacao", 0),
              semestres_validados=estatistica.get(chave, {}).get("semestres_historico_validado", 0),
-             situacao_validacao=("inconsistente" if estatistica.get(chave, {}).get("atribuicoes_inconsistentes")
-                                 else "confirmado" if estatistica.get(chave, {}).get("semestres_atuacao")
-                                 else "pendente"))
+             situacao_validacao=("inconsistente" if revisao[chave, "pendente"] else
+                                 "confirmado" if chave not in historico_pendente and
+                                 estatistica.get(chave, {}).get("semestres_historico_validado") else "pendente"))
         for chave, d in sorted(linhas.items(), key=lambda t: chave_nome(t[1]["nome"]))
     ]
 
@@ -134,7 +142,8 @@ def adicionar_periodo(docente, inicio, fim, evidencia):
 
 def docente_editavel(linha):
     return {k: deepcopy(v) for k, v in linha.items() if k not in (
-        "cadastrado", "aparece", "semestres_observados", "inconsistencias", "semestres_confirmados", "semestres_validados", "situacao_validacao",
+        "cadastrado", "aparece", "semestres_observados", "inconsistencias_pendentes", "inconsistencias_resolvidas",
+        "semestres_confirmados", "semestres_validados", "situacao_validacao",
         "classificacao_efetiva", "carga_alvo", "nascido_de_oferta", "ajuste_alvo", "participa_alvo",
         "elegivel_alvo", "categoria_alvo", "candidato_identidade", "conflito_identidade",
         "origem_identidade", "identidade_docente", "cidade_id",
@@ -574,7 +583,7 @@ def central_validacao(pacote, docentes):
     for d in docentes:
         for nome in {d["nome"], *d.get("aliases", [])}:
             por_nome[chave_nome(nome)].append(d["id"])
-    atribuicoes, inconsistencias = Counter(), Counter()
+    atribuicoes = Counter()
     for a in pacote["original"]["aulas"]:
         if a["generico"] or not a["docente"]:
             continue
@@ -582,7 +591,6 @@ def central_validacao(pacote, docentes):
         chave = a["id_cadastro"] or (next(iter(ids)) if len(ids) == 1 else None)
         if chave:
             atribuicoes[chave] += 1
-            inconsistencias[chave] += a["estado_temporal"] in INVALIDAS
     corrigidas = Counter(a["id_cadastro"] for a in pacote["aulas"] if a["id_cadastro"] and
                          not a["generico"] and a.get("correcao_id"))
     destinos_pendentes = Counter(
@@ -617,5 +625,7 @@ def central_validacao(pacote, docentes):
                          "candidatos_inferidos": candidatos, "esquema_confirmado": operador,
                          "esquema_registrado": registrado,
                          "bloqueio_esquema": bloqueio})
-    return dict(atribuicoes=dict(atribuicoes), inconsistencias=dict(inconsistencias),
+    return dict(atribuicoes=dict(atribuicoes),
+                inconsistencias_pendentes={d["id"]: d["inconsistencias_pendentes"] for d in docentes},
+                inconsistencias_resolvidas={d["id"]: d["inconsistencias_resolvidas"] for d in docentes},
                 atribuicoes_corrigidas=dict(corrigidas), destinos_pendentes=dict(destinos_pendentes), esquemas=esquemas)

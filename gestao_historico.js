@@ -186,7 +186,8 @@ function mostrarDocentes() {
   }
   const cols = [["nome","Nome"],["classificacao_efetiva","Classificação"],["id","ID interno"],["primeiro","Primeiro registro"],["ultimo","Último registro"],
     ["ingresso","Ingresso"],["situacao","Situação funcional"],
-    ["situacao_validacao","Validação"],["inconsistencias","Inconsistências"],["semestres_observados","Semestres observados"],
+    ["situacao_validacao","Validação temporal"],["inconsistencias_pendentes","Inconsistências pendentes"],
+    ["inconsistencias_resolvidas","Inconsistências resolvidas"],["semestres_observados","Semestres observados"],
     ["semestres_validados","Semestres com aulas e atuação confirmada"],["semestres_confirmados","Atuação confirmada"]];
   const cabecalho = cols.map(([k,nome]) => botao(nome + (ordem === k ? (sentido === 1 ? " ↑" : " ↓") : ""), () => {
     sentido = ordem === k ? -sentido : 1;
@@ -212,13 +213,13 @@ function mostrarDocentes() {
     acoes.append(avancado);
     return [check,d.nome,classesDoc[d.classificacao_efetiva],d.id,d.aparece[0],d.aparece.at(-1),d.ingresso,
       situacoesCadastrais[situacaoCadastral(d)],d.situacao_validacao,
-      d.inconsistencias,d.semestres_observados,d.semestres_validados,d.semestres_confirmados,
+      d.inconsistencias_pendentes,d.inconsistencias_resolvidas,d.semestres_observados,d.semestres_validados,d.semestres_confirmados,
       vinculosCadastrais[vinculoCadastral(d)],
       dados.alvo ? participaCadastro(d) ? "Sim" : "Não" : null,
       dados.alvo ? d.elegivel_alvo ? "Sim" : "Não" : null,
       rotuloCidade(cidade),distanciaCidade(cidade),acoes];
   });
-  $("docentes").replaceChildren(tabelaConsulta([todos,...cabecalho,"Vínculo com o campus","Participa do alvo","Elegível no alvo","Residência fixa","Distância (km)","Cadastro"],linhas,[0,3,6,7,13,16,17,18]));
+  $("docentes").replaceChildren(tabelaConsulta([todos,...cabecalho,"Vínculo com o campus","Participa do alvo","Elegível no alvo","Residência fixa","Distância (km)","Cadastro"],linhas,[0,3,6,7,14,17,18,19]));
 }
 const rotulosTemporais = {
   antes_ingresso:"Anterior ao ingresso", depois_saida:"Posterior à saída", validada:"Atuação validada",

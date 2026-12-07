@@ -1,5 +1,5 @@
 """Indicadores da gestão histórica calculados da revisão efetivamente exibida."""
-from cadastro_historico import INVALIDAS
+from cadastro_historico import INVALIDAS, ocorrencias_de_validacao
 from validar_historico import chave_nome
 
 FORA_VINCULO = {"antes_ingresso", "depois_saida", "fora_atuacao", "afastamento"}
@@ -56,15 +56,6 @@ def detalhe_autoria_pendente(original, atual, docente, destino):
         docente_id=pessoa["id"] if pessoa else None, docente=nome, docente_original=original["docente"] or None,
         docente_corrigido=atual["docente"] or None, codigo=codigo, causa=causa, motivo=motivo, acao=acao,
     )
-
-
-def ocorrencias_de_validacao(atribuicoes):
-    for r in atribuicoes:
-        original, atual = r["estado_original"], r["estado_corrigido"]
-        if original not in INVALIDAS and atual not in INVALIDAS:
-            continue
-        resolvida = original in INVALIDAS and atual == "validada" and bool(r["docente_corrigido"])
-        yield {**r, "revisao_temporal": "resolvida" if resolvida else "pendente"}
 
 
 def aulas_sem_autoria(pacote, docentes):

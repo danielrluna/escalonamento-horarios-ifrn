@@ -323,7 +323,8 @@ function mostrarSerie(modo, chave) {
   if (verificado) {
     alvo.append(texto("p", verificado.semestres_historico_validado + " de " + verificado.semestres_atuacao +
       " semestres ativos com histórico validado · cobertura " + percentual(verificado.cobertura_pct) +
-      " · " + verificado.atribuicoes_inconsistentes + " atribuições de origem inconsistentes."));
+      " · " + fmt(verificado.inconsistencias_pendentes) + " inconsistências pendentes · " +
+      fmt(verificado.inconsistencias_resolvidas) + " inconsistências resolvidas."));
     alvo.append(texto("p", "Críticos elegíveis: " + fmt(verificado.criticos_total) + " · média nos " +
       verificado.semestres_criticos_apuraveis + " semestres apuráveis: " + fmt(verificado.media_criticos) +
       " · percentual da carga apurável: " + percentual(verificado.pct_carga_em_criticos)));
@@ -426,13 +427,14 @@ function preencherCadastro(escolha) {
     if (r) {
       atuacao.append(texto("p", r.semestres_atuacao + " semestres de atuação confirmada · " +
         r.semestres_historico_validado + " com histórico validado · " + percentual(r.cobertura_pct) +
-        " de cobertura · " + r.atribuicoes_inconsistentes + " atribuições de origem inconsistentes"));
+        " de cobertura · " + fmt(r.inconsistencias_pendentes) + " inconsistências pendentes · " +
+        fmt(r.inconsistencias_resolvidas) + " inconsistências resolvidas"));
       atuacao.append(texto("p", "Total crítico: " + fmt(r.criticos_total) + " · média por semestre ativo, validado e apurável: " +
         fmt(r.media_criticos) + " · parcela crítica da carga validada apurável: " + percentual(r.pct_carga_em_criticos)));
       atuacao.append(tabela(["Semestre", "Atuação confirmada", "Situação cadastral", "Carga validada", "Esquema", "Críticos",
-        "Atribuições inconsistentes"], r.serie.map(s => [
+        "Inconsistências pendentes", "Inconsistências resolvidas"], r.serie.map(s => [
         s.semestre, s.atuacao ? "Sim" : "—", s.situacao_cadastral.replaceAll("_"," "), s.carga_validada, s.esquema,
-        s.criticos ? Object.values(s.criticos).reduce((a,b) => a+b,0) : null, s.inconsistencias,
+        s.criticos ? Object.values(s.criticos).reduce((a,b) => a+b,0) : null, s.inconsistencias_pendentes, s.inconsistencias_resolvidas,
       ])));
     }
   }
@@ -445,7 +447,7 @@ function mostrarAuditoria() {
   const filtro = normalizar($("filtrar-auditoria").value.trim());
   const linhas = (dados.auditoria_temporal || []).filter(r =>
     normalizar([r.docente_original,r.semestre,r.turma,r.disciplina].filter(Boolean).join(" ")).includes(filtro));
-  $("ocorrencias").replaceChildren(tabela(["Docente no SADHI", "Semestre", "Turma", "Disciplina", "Faixa", "Situação", "Autoria corrigida", "Ação"],
+  $("ocorrencias").replaceChildren(tabela(["Docente no SADHI", "Semestre", "Turma", "Disciplina", "Faixa", "Situação original", "Situação corrigida", "Autoria corrigida", "Ação"],
     linhas.map(r => {
       const botao = texto("button","Preparar correção");
       botao.type = "button";
@@ -457,7 +459,7 @@ function mostrarAuditoria() {
         campo(formCorrecao,"justificativa").focus();
       });
       return [r.docente_original,r.semestre,r.turma,r.disciplina,r.dia + " " + r.inicio + "–" + r.fim,
-        r.estado_original.replaceAll("_"," "),r.docente_corrigido || "Desconhecida",botao];
+        r.estado_original.replaceAll("_"," "),r.estado_corrigido.replaceAll("_"," "),r.docente_corrigido || "Desconhecida",botao];
     })));
 }
 function alterado(mensagem) {

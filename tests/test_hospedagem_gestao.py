@@ -89,6 +89,67 @@ class HospedagemTest(unittest.TestCase):
         self.assertEqual(cliente.post("/api/desfazer",headers=cab,json={"revisao":e["revisao"]}).status_code,200)
         self.assertFalse(any(d["nome"] == "Pessoa Fictícia" for d in cliente.get("/api/estado").json["docentes"]))
 
+    def test_inconsistencias_no_cadastro_apos_corrigir_e_desfazer(self):
+        incluir_grade_ficticia(self.local)
+        with closing(abrir(self.local.bancos[1])) as banco, banco:
+            r = atual(banco)
+            dados = json.loads(r["dados"])
+            periodo = [dict(inicio="2026.2", fim="2026.2", evidencia="Evidência fictícia")]
+            dados["docentes"] = [
+                dict(id="origem", nome="Docente Fictício", ingresso="2027.1", periodos=[]),
+                dict(id="destino", nome="Docente Destino", periodos=periodo),
+            ]
+            inserir(banco, r["id"], "Preparação fictícia", dados)
+        cliente = self.web(self.local)
+        csrf = re.search(r'name="token-local" content="([^"]+)"', cliente.get("/").text)[1]
+        cab = {"X-Gestao-Local": csrf}
+
+        def conferir(pendentes, resolvidas, situacao_origem, situacao_destino):
+            estado = cliente.get("/api/estado").json
+            docentes = {d["id"]: d for d in estado["docentes"]}
+            origem, destino = docentes["origem"], docentes["destino"]
+            self.assertEqual(origem["situacao_validacao"], situacao_origem)
+            self.assertEqual(destino["situacao_validacao"], situacao_destino)
+            self.assertEqual(estado["acervo"]["inconsistencias"], 1)
+            self.assertEqual(len(estado["inconsistencias"]), 1)
+            ocorrencia = estado["inconsistencias"][0]
+            self.assertEqual(ocorrencia["estado_original"], "antes_ingresso")
+            self.assertEqual(ocorrencia["revisao_temporal"], "resolvida" if resolvidas else "pendente")
+            self.assertEqual(ocorrencia["docente_corrigido"], destino["nome"] if resolvidas else None)
+            self.assertEqual((estado["acervo"]["pendentes"], estado["acervo"]["resolvidas"]),
+                             (pendentes, resolvidas))
+            historico = json.loads(re.search(r'id="dados">(.*?)</script>', cliente.get("/historico").text)[1])
+            indicador = historico["indicadores_temporais"]["origem"]
+            semestre = next(s for s in indicador["serie"] if s["semestre"] == "2026.2")
+            for campo, esperado in (("inconsistencias_pendentes", pendentes),
+                                   ("inconsistencias_resolvidas", resolvidas)):
+                self.assertEqual(origem[campo], esperado)
+                self.assertEqual(destino[campo], 0)
+                self.assertEqual(estado["validacao_historica"][campo]["origem"], esperado)
+                self.assertEqual(indicador[campo], esperado)
+                self.assertEqual(semestre[campo], esperado)
+            self.assertEqual(historico["original"]["aulas"][0]["docente"], origem["nome"])
+            self.assertEqual(historico["auditoria_temporal"][0]["chave_atribuicao"], ocorrencia["chave_atribuicao"])
+            return estado
+
+        inicial = conferir(1, 0, "inconsistente", "pendente")
+        previa = cliente.post("/api/previa", headers=cab, json={"tipo": "regra", "regra": {
+            "nome_original": "Docente Fictício", "docente_corrigido": "destino",
+            "semestre_inicio": "2026.2", "semestre_fim": "2026.2",
+            "justificativa": "Correção fictícia", "evidencia": "Evidência fictícia",
+        }})
+        self.assertEqual(previa.status_code, 200, previa.json)
+        self.assertEqual(cliente.get("/api/estado").json["revisao"], inicial["revisao"])
+        confirmacao = cliente.post("/api/confirmar", headers=cab, json={"chave": previa.json["chave"]})
+        self.assertEqual(confirmacao.status_code, 200, confirmacao.json)
+        corrigido = conferir(0, 1, "pendente", "confirmado")
+        desfeito = cliente.post("/api/desfazer", headers=cab, json={"revisao": corrigido["revisao"]})
+        self.assertEqual(desfeito.status_code, 200, desfeito.json)
+        conferir(1, 0, "inconsistente", "pendente")
+        auditoria = cliente.get(f"/api/auditoria/{corrigido['revisao']}")
+        self.assertEqual(auditoria.status_code, 200)
+        self.assertEqual(auditoria.json["dados"]["correcoes"][0]["justificativa"], "Correção fictícia")
+
     def test_online_autenticacao_csrf_e_funcionalidades(self):
         config = self.online()
         cliente = self.web(config)
@@ -256,6 +317,9 @@ class HospedagemTest(unittest.TestCase):
         consulta = cliente.get("/api/estado?alvo=2027.1", base_url=HTTPS)
         self.assertEqual(consulta.status_code, 200, consulta.text)
         self.assertEqual(consulta.json["docentes"][0]["validacao_por_semestre"]["2026.2"]["valor"], "atuacao")
+        docente = consulta.json["docentes"][0]
+        self.assertEqual((docente["inconsistencias_pendentes"], docente["inconsistencias_resolvidas"]), (0, 0))
+        self.assertNotIn("inconsistencias", consulta.json)
         self.assertEqual(consulta.json["cidades"][0]["nome"], "Cidade Fictícia")
         self.assertEqual(consulta.json["grupos_rodizio"]["grupo"], {"nome": "Grupo Fictício"})
         self.assertEqual(consulta.json["atributos_prioridade"][0]["atributos"], {"grupo_id": "grupo"})

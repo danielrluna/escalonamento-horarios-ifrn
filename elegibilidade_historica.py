@@ -77,7 +77,8 @@ def preparar_catalogo(docentes, ofertas_alvo, alvo, ids_legados, nomes_professor
             chave = chave_catalogo(nome)
             linhas[chave] = dict(id=chave, nome=nome, aliases=[], periodos=[], cadastrado=False,
                                  aparece=[], semestres_observados=0, semestres_confirmados=0,
-                                 semestres_validados=0, inconsistencias=0, situacao_validacao="pendente")
+                                 semestres_validados=0, inconsistencias_pendentes=0, inconsistencias_resolvidas=0,
+                                 situacao_validacao="pendente")
             nomes[chave_nome(nome)].add(chave)
         else:
             chave = next(iter(ids))
